@@ -1510,7 +1510,11 @@ func (s *Server) handleUploadRestoreBackup(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	instanceID := r.FormValue("instanceId")
-	targetDB := r.FormValue("targetDbName")
+	targetDB := strings.TrimSpace(r.FormValue("targetDbName"))
+	if targetDB == "" {
+		writeErr(w, http.StatusBadRequest, "targetDbName is required")
+		return
+	}
 	inst, ok := s.store.FindInstance(instanceID)
 	if !ok {
 		writeErr(w, http.StatusNotFound, "instance not found")
@@ -1524,7 +1528,15 @@ func (s *Server) handleUploadRestoreBackup(w http.ResponseWriter, r *http.Reques
 	}
 	defer file.Close()
 
-	tmp, err := os.CreateTemp("", "runodoo-upload-restore-*.zip")
+	ext := strings.ToLower(filepath.Ext(hdr.Filename))
+	switch ext {
+	case ".zip", ".sql", ".dump", ".backup":
+	default:
+		writeErr(w, http.StatusBadRequest, "unsupported file format: expected .zip, .sql, .dump, or .backup")
+		return
+	}
+
+	tmp, err := os.CreateTemp("", "runodoo-upload-restore-*"+ext)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return

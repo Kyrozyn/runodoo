@@ -210,7 +210,7 @@ export function Backups({ notify }: { notify: (msg: string, type?: 'success' | '
             onClick={() => setShowUpload(true)}
             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
           >
-            <Upload className="h-4 w-4" /> Upload &amp; Restore ZIP
+            <Upload className="h-4 w-4" /> Upload &amp; Restore
           </button>
           <button
             disabled={instances.length === 0}
@@ -441,13 +441,16 @@ export function Backups({ notify }: { notify: (msg: string, type?: 'success' | '
         </form>
       </Modal>
 
-      <Modal open={showUpload} onClose={() => setShowUpload(false)} title="Upload & Restore Odoo Backup ZIP">
+      <Modal open={showUpload} onClose={() => setShowUpload(false)} title="Upload & Restore Database">
         <form onSubmit={handleUploadRestore} className="space-y-4">
           <select value={instId} onChange={(e) => setInstId(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm">
             {instances.map((i) => <option key={i.id} value={i.id}>{i.name}</option>)}
           </select>
           <input type="text" required value={dbName} onChange={(e) => setDbName(e.target.value)} placeholder="Target Database Name (will be replaced)" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
-          <input type="file" accept=".zip" required onChange={(e) => setUploadFile(e.target.files?.[0] || null)} className="w-full rounded-lg border border-slate-300 p-2 text-sm" />
+          <div>
+            <input type="file" accept=".zip,.sql,.dump,.backup" required onChange={(e) => setUploadFile(e.target.files?.[0] || null)} className="w-full rounded-lg border border-slate-300 p-2 text-sm" />
+            <p className="mt-1 text-xs text-slate-500">Supported: <code>.sql</code> (psql), <code>.dump</code> / <code>.backup</code> (pg_restore), or <code>.zip</code> (Odoo backup + filestore).</p>
+          </div>
           <div className="flex justify-end gap-2">
             <button type="button" onClick={() => setShowUpload(false)} className="rounded-lg border border-slate-300 px-4 py-2 text-sm cursor-pointer">Cancel</button>
             <button type="submit" disabled={busy} className="rounded-lg bg-[#714B67] px-4 py-2 text-sm font-semibold text-white cursor-pointer">{busy ? 'Restoring...' : 'Restore Now'}</button>

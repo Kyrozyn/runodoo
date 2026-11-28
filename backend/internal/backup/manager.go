@@ -337,7 +337,7 @@ func (m *Manager) executeJob(jobID string) {
 		}
 
 	case models.BackupJobRestore:
-		setStep("Extracting backup archive...")
+		setStep("Preparing restore...")
 		err := m.restoreBackupWithStep(ctx, inst, job.ZipPath, job.DBName, setStep)
 		finished := time.Now()
 		if err != nil {
@@ -496,12 +496,12 @@ func (m *Manager) createBackupWithStep(ctx context.Context, inst models.OdooInst
 	return &rec, nil
 }
 
-// RestoreBackup restores a .zip backup archive (dump.sql + optional filestore/) into targetDBName.
-func (m *Manager) RestoreBackup(ctx context.Context, inst models.OdooInstance, zipPath, targetDBName string) error {
-	return m.restoreBackupWithStep(ctx, inst, zipPath, targetDBName, nil)
+// RestoreBackup restores a .zip, .sql, or .dump/.backup file into targetDBName.
+func (m *Manager) RestoreBackup(ctx context.Context, inst models.OdooInstance, archivePath, targetDBName string) error {
+	return m.restoreBackupWithStep(ctx, inst, archivePath, targetDBName, nil)
 }
 
-func (m *Manager) restoreBackupWithStep(ctx context.Context, inst models.OdooInstance, zipPath, targetDBName string, onStep func(string)) error {
+func (m *Manager) restoreBackupWithStep(ctx context.Context, inst models.OdooInstance, archivePath, targetDBName string, onStep func(string)) error {
 	if targetDBName == "" {
 		return fmt.Errorf("target database name is required")
 	}
@@ -511,21 +511,138 @@ func (m *Manager) restoreBackupWithStep(ctx context.Context, inst models.OdooIns
 		}
 	}
 
-	tmpDir, err := os.MkdirTemp("", "runodoo-restore-*")
-	if err != nil {
+	ext := strings.ToLower(filepath.Ext(archivePath))
+	if ext == "" {
+		ext = ".zip"
+	}
+
+	var tmpDir, sqlSourcePath, dumpSourcePath, srcFS string
+	switch ext {
+	case ".zip":
+		var err error
+		tmpDir, err = os.MkdirTemp("", "runodoo-restore-*")
+		if err != nil {
+			return err
+		}
+		defer os.RemoveAll(tmpDir)
+
+		step("Extracting backup archive...")
+		if err := extractZipSafe(archivePath, tmpDir); err != nil {
+			return err
+		}
+		sqlSourcePath = filepath.Join(tmpDir, "dump.sql")
+		if _, err := os.Stat(sqlSourcePath); err != nil {
+			return fmt.Errorf("backup archive does not contain dump.sql")
+		}
+		srcFS = filepath.Join(tmpDir, "filestore")
+	case ".sql":
+		sqlSourcePath = archivePath
+	case ".dump", ".backup":
+		dumpSourcePath = archivePath
+	default:
+		return fmt.Errorf("unsupported restore format %q (expected .zip, .sql, .dump, or .backup)", ext)
+	}
+
+	// Recreate target database cleanly (DropDatabase also removes any old filestore)
+	step("Recreating target database...")
+	_ = m.db.DropDatabase(ctx, inst, targetDBName)
+	if err := m.db.CreateDatabase(ctx, inst, targetDBName); err != nil {
+		return fmt.Errorf("failed creating target database: %w", err)
+	}
+
+	// Stage the SQL or dump file inside pgdata (mounted at /var/lib/postgresql/data in Postgres container)
+	var pgHostTempDir string
+	if inst.DBMode == models.DBModeShared {
+		pgHostTempDir = filepath.Join(m.cfg.DataDir, "postgres-shared")
+	} else {
+		pgHostTempDir = filepath.Join(m.cfg.InstancesDir(), inst.Name, "pgdata")
+	}
+	tmpExt := ".sql"
+	srcDataPath := sqlSourcePath
+	if dumpSourcePath != "" {
+		tmpExt = ext
+		srcDataPath = dumpSourcePath
+	}
+	tmpFileName := "runodoo_restore_" + randomID() + tmpExt
+	hostDataPath := filepath.Join(pgHostTempDir, tmpFileName)
+	pgContainerTempPath := "/var/lib/postgresql/data/" + tmpFileName
+
+	if err := copyFile(srcDataPath, hostDataPath); err != nil {
 		return err
 	}
-	defer os.RemoveAll(tmpDir)
+	defer os.Remove(hostDataPath)
 
-	// Extract zip
-	step("Extracting backup archive...")
+	pgUser, pgPass := m.db.AdminCredsForInstance(inst)
+	pgEnv := []string{"PGPASSWORD=" + pgPass}
+
+	if dumpSourcePath != "" {
+		step("Restoring PostgreSQL dump (pg_restore)...")
+		out, code, err := m.docker.Exec(ctx, inst.DBContainerName, []string{
+			"pg_restore", "--no-owner", "-U", pgUser, "-d", targetDBName, pgContainerTempPath,
+		}, pgEnv)
+		if err != nil {
+			return err
+		}
+		if code != 0 && strings.Contains(out, "text format dump") {
+			step("Detected plain SQL dump; restoring via psql...")
+			out, code, err = m.docker.Exec(ctx, inst.DBContainerName, []string{
+				"psql", "-U", pgUser, "-d", targetDBName, "-f", pgContainerTempPath,
+			}, pgEnv)
+			if err != nil {
+				return err
+			}
+		}
+		if code != 0 {
+			return fmt.Errorf("pg_restore failed (exit %d): %s", code, strings.TrimSpace(out))
+		}
+	} else {
+		step("Restoring SQL dump (psql)...")
+		out, code, err := m.docker.Exec(ctx, inst.DBContainerName, []string{
+			"psql", "-U", pgUser, "-d", targetDBName, "-f", pgContainerTempPath,
+		}, pgEnv)
+		if err != nil {
+			return err
+		}
+		if code != 0 {
+			return fmt.Errorf("psql restore failed (exit %d): %s", code, strings.TrimSpace(out))
+		}
+	}
+
+	// Transfer ownership of restored objects to instance's DB user
+	reassignSQL := fmt.Sprintf(`DO $$
+DECLARE r record;
+BEGIN
+  FOR r IN SELECT tablename FROM pg_tables WHERE schemaname = 'public' LOOP
+    EXECUTE 'ALTER TABLE public.' || quote_ident(r.tablename) || ' OWNER TO ' || quote_ident('%s');
+  END LOOP;
+  FOR r IN SELECT sequence_name FROM information_schema.sequences WHERE sequence_schema = 'public' LOOP
+    EXECUTE 'ALTER SEQUENCE public.' || quote_ident(r.sequence_name) || ' OWNER TO ' || quote_ident('%s');
+  END LOOP;
+END$$;`, inst.DBUser, inst.DBUser)
+	_, _, _ = m.docker.Exec(ctx, inst.DBContainerName, []string{
+		"psql", "-U", pgUser, "-d", targetDBName, "-c", reassignSQL,
+	}, pgEnv)
+
+	// Restore filestore if included in backup (.zip)
+	if srcFS != "" {
+		if info, err := os.Stat(srcFS); err == nil && info.IsDir() {
+			step("Restoring filestore...")
+			dstFS := filepath.Join(m.cfg.InstancesDir(), inst.Name, "data", "filestore", targetDBName)
+			_ = os.RemoveAll(dstFS)
+			_ = os.MkdirAll(dstFS, 0o777)
+			_ = copyDir(srcFS, dstFS)
+		}
+	}
+	return nil
+}
+
+func extractZipSafe(zipPath, tmpDir string) error {
 	r, err := zip.OpenReader(zipPath)
 	if err != nil {
 		return fmt.Errorf("invalid backup zip: %w", err)
 	}
 	defer r.Close()
 
-	var dumpFound bool
 	absTmp, err := filepath.Abs(tmpDir)
 	if err != nil {
 		return err
@@ -563,79 +680,25 @@ func (m *Manager) restoreBackupWithStep(ctx context.Context, inst models.OdooIns
 		if err != nil {
 			return err
 		}
-		if filepath.Base(f.Name) == "dump.sql" {
-			dumpFound = true
-		}
-	}
-	if !dumpFound {
-		return fmt.Errorf("backup archive does not contain dump.sql")
-	}
-
-	// Recreate target database cleanly
-	step("Recreating target database...")
-	_ = m.db.DropDatabase(ctx, inst, targetDBName)
-	if err := m.db.CreateDatabase(ctx, inst, targetDBName); err != nil {
-		return fmt.Errorf("failed creating target database: %w", err)
-	}
-
-	// Copy dump.sql into shared/dedicated pgdata or /tmp via instance bind?
-	// Even cleaner: write dump.sql into a temp file inside pgdata (which is mounted at /var/lib/postgresql/data in Postgres container) and execute psql -f!
-	var pgHostTempDir, pgContainerTempPath string
-	tmpSQLName := "runodoo_restore_" + randomID() + ".sql"
-	if inst.DBMode == models.DBModeShared {
-		pgHostTempDir = filepath.Join(m.cfg.DataDir, "postgres-shared")
-	} else {
-		pgHostTempDir = filepath.Join(m.cfg.InstancesDir(), inst.Name, "pgdata")
-	}
-	hostSQLPath := filepath.Join(pgHostTempDir, tmpSQLName)
-	pgContainerTempPath = "/var/lib/postgresql/data/" + tmpSQLName
-
-	dumpBytes, err := os.ReadFile(filepath.Join(tmpDir, "dump.sql"))
-	if err != nil {
-		return err
-	}
-	if err := os.WriteFile(hostSQLPath, dumpBytes, 0o644); err != nil {
-		return err
-	}
-	defer os.Remove(hostSQLPath)
-
-	step("Restoring SQL dump...")
-	pgUser, pgPass := m.db.AdminCredsForInstance(inst)
-	out, code, err := m.docker.Exec(ctx, inst.DBContainerName, []string{
-		"psql", "-U", pgUser, "-d", targetDBName, "-f", pgContainerTempPath,
-	}, []string{"PGPASSWORD=" + pgPass})
-	if err != nil {
-		return err
-	}
-	if code != 0 {
-		return fmt.Errorf("psql restore failed (exit %d): %s", code, strings.TrimSpace(out))
-	}
-
-	// Transfer ownership of restored objects to instance's DB user
-	reassignSQL := fmt.Sprintf(`DO $$
-DECLARE r record;
-BEGIN
-  FOR r IN SELECT tablename FROM pg_tables WHERE schemaname = 'public' LOOP
-    EXECUTE 'ALTER TABLE public.' || quote_ident(r.tablename) || ' OWNER TO ' || quote_ident('%s');
-  END LOOP;
-  FOR r IN SELECT sequence_name FROM information_schema.sequences WHERE sequence_schema = 'public' LOOP
-    EXECUTE 'ALTER SEQUENCE public.' || quote_ident(r.sequence_name) || ' OWNER TO ' || quote_ident('%s');
-  END LOOP;
-END$$;`, inst.DBUser, inst.DBUser)
-	_, _, _ = m.docker.Exec(ctx, inst.DBContainerName, []string{
-		"psql", "-U", pgUser, "-d", targetDBName, "-c", reassignSQL,
-	}, []string{"PGPASSWORD=" + pgPass})
-
-	// Restore filestore if included in backup
-	srcFS := filepath.Join(tmpDir, "filestore")
-	if info, err := os.Stat(srcFS); err == nil && info.IsDir() {
-		step("Restoring filestore...")
-		dstFS := filepath.Join(m.cfg.InstancesDir(), inst.Name, "data", "filestore", targetDBName)
-		_ = os.RemoveAll(dstFS)
-		_ = os.MkdirAll(dstFS, 0o777)
-		_ = copyDir(srcFS, dstFS)
 	}
 	return nil
+}
+
+func copyFile(src, dst string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.Create(dst)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		out.Close()
+		return err
+	}
+	return out.Close()
 }
 
 // DeleteBackup removes a backup file and its state record.

@@ -24,9 +24,10 @@ import {
   Square,
   Terminal,
   Trash2,
+  Upload,
 } from 'lucide-react'
 import { api, type CleanMissingDBResult, type CleanMissingMode, type PythonEnvInfo } from '../api/client'
-import type { AddonModule, AddonRepo, ContainerStats, DatabaseInfo, DeployProgress, DomainConfig, OdooInstance, PanelSettings } from '../types'
+import type { AddonModule, AddonRepo, BackupJob, ContainerStats, DatabaseInfo, DeployProgress, DomainConfig, OdooInstance, PanelSettings } from '../types'
 import { Modal, StatusBadge } from '../components/UI'
 import { CreateDatabaseModal } from '../components/CreateDatabaseModal'
 import { ContainerTerminal } from '../components/ContainerTerminal'
@@ -56,6 +57,10 @@ export function InstanceDetail({
   const [bulkConfText, setBulkConfText] = useState('')
   const [newDomain, setNewDomain] = useState('')
   const [showCreateDb, setShowCreateDb] = useState(false)
+  const [showRestoreDb, setShowRestoreDb] = useState(false)
+  const [restoreDbName, setRestoreDbName] = useState('')
+  const [restoreFile, setRestoreFile] = useState<File | null>(null)
+  const [restoreJob, setRestoreJob] = useState<BackupJob | null>(null)
   const [upgradeDb, setUpgradeDb] = useState('')
   const [upgradeMods, setUpgradeMods] = useState('')
   const [busyAction, setBusyAction] = useState<string | null>(null)
@@ -93,6 +98,27 @@ export function InstanceDetail({
       upgradeLogRef.current.scrollTop = upgradeLogRef.current.scrollHeight
     }
   }, [upgradeLog])
+
+  useEffect(() => {
+    if (!restoreJob || (restoreJob.status !== 'queued' && restoreJob.status !== 'running')) return
+    const timer = setInterval(async () => {
+      try {
+        const jobs = await api.listBackupJobs()
+        const updated = Array.isArray(jobs) ? jobs.find((j) => j.id === restoreJob.id) : undefined
+        if (!updated) return
+        setRestoreJob(updated)
+        if (updated.status === 'completed') {
+          notify(`Database "${updated.dbName}" restored successfully!`)
+          api.listInstanceDatabases(instanceId).then((list) => setDbs(Array.isArray(list) ? list : [])).catch(() => {})
+        } else if (updated.status === 'failed') {
+          notify(updated.error || 'Database restore failed', 'error')
+        }
+      } catch {
+        // Ignore transient polling errors
+      }
+    }, 2000)
+    return () => clearInterval(timer)
+  }, [restoreJob, instanceId])
 
   const loadInstance = async () => {
     try {
@@ -1101,14 +1127,56 @@ export function InstanceDetail({
                 Create database langsung menginisialisasi Odoo (Admin user, Language, Country, Demo data).
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => setShowCreateDb(true)}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#714B67] px-3.5 py-2 text-sm font-medium text-white hover:bg-[#5c3c54] cursor-pointer"
-            >
-              <Plus className="h-4 w-4" /> Create Database
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setShowRestoreDb(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                <Upload className="h-4 w-4" /> Restore Database
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowCreateDb(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#714B67] px-3.5 py-2 text-sm font-medium text-white hover:bg-[#5c3c54] cursor-pointer"
+              >
+                <Plus className="h-4 w-4" /> Create Database
+              </button>
+            </div>
           </div>
+
+          {restoreJob && (
+            <div
+              className={`flex items-center justify-between gap-3 rounded-lg border px-4 py-2.5 text-xs ${
+                restoreJob.status === 'failed'
+                  ? 'border-rose-200 bg-rose-50 text-rose-800'
+                  : restoreJob.status === 'completed'
+                    ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                    : 'border-purple-200 bg-purple-50 text-purple-900'
+              }`}
+            >
+              <div className="flex items-center gap-2">
+                {(restoreJob.status === 'queued' || restoreJob.status === 'running') && (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
+                )}
+                {restoreJob.status === 'completed' && <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />}
+                {restoreJob.status === 'failed' && <AlertCircle className="h-3.5 w-3.5 shrink-0" />}
+                <span>
+                  Restore <strong>{restoreJob.dbName}</strong> ({restoreJob.fileName}):{' '}
+                  {restoreJob.status === 'failed' ? restoreJob.error || 'Failed' : restoreJob.step || restoreJob.status}
+                </span>
+              </div>
+              {(restoreJob.status === 'completed' || restoreJob.status === 'failed') && (
+                <button
+                  type="button"
+                  onClick={() => setRestoreJob(null)}
+                  className="text-xs font-medium underline cursor-pointer"
+                >
+                  Dismiss
+                </button>
+              )}
+            </div>
+          )}
 
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
@@ -2052,6 +2120,112 @@ export function InstanceDetail({
           }
         }}
       />
+      <Modal
+        open={showRestoreDb}
+        onClose={() => {
+          if (busyAction !== 'restore-db') setShowRestoreDb(false)
+        }}
+        title="Restore Database"
+        maxWidth="max-w-lg"
+      >
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault()
+            const target = restoreDbName.trim()
+            if (!target || !restoreFile) return
+            if (dbs.some((d) => d.name === target)) {
+              if (!confirm(`Database "${target}" already exists and will be dropped & recreated. Continue?`)) return
+            }
+            setBusyAction('restore-db')
+            try {
+              const job = await api.uploadRestoreBackup(inst.id, target, restoreFile)
+              setRestoreJob(job)
+              notify(`Restore queued for "${target}"`)
+              setShowRestoreDb(false)
+              setRestoreDbName('')
+              setRestoreFile(null)
+            } catch (err) {
+              notify(err instanceof Error ? err.message : 'Failed queueing restore', 'error')
+            } finally {
+              setBusyAction(null)
+            }
+          }}
+          className="space-y-4"
+        >
+          <p className="text-xs text-slate-600">
+            Upload file backup/dump untuk di-restore ke instance <strong>{inst.name}</strong>. Format yang didukung:{' '}
+            <code>.sql</code> (psql), <code>.dump</code> / <code>.backup</code> (pg_restore), atau <code>.zip</code>{' '}
+            (Odoo backup + filestore).
+          </p>
+
+          <div>
+            <label className="mb-1 block text-xs font-medium text-slate-700">Target Database Name</label>
+            <input
+              type="text"
+              required
+              value={restoreDbName}
+              onChange={(e) => setRestoreDbName(e.target.value)}
+              placeholder="e.g. odoo_prod or existing database name"
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            />
+            {dbs.length > 0 && (
+              <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] text-slate-500">Existing:</span>
+                {dbs.map((d) => (
+                  <button
+                    key={d.name}
+                    type="button"
+                    onClick={() => setRestoreDbName(d.name)}
+                    className={`rounded border px-2 py-0.5 text-[11px] font-medium transition cursor-pointer ${
+                      restoreDbName.trim() === d.name
+                        ? 'border-[#714B67] bg-purple-50 text-[#714B67]'
+                        : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'
+                    }`}
+                  >
+                    {d.name}
+                  </button>
+                ))}
+              </div>
+            )}
+            {restoreDbName.trim() && dbs.some((d) => d.name === restoreDbName.trim()) && (
+              <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                Database <strong>{restoreDbName.trim()}</strong> sudah ada — akan di-drop &amp; recreate. Jika file
+                berformat <code>.sql</code> / <code>.dump</code>, filestore lama juga akan dibersihkan.
+              </p>
+            )}
+          </div>
+
+          <div>
+            <label className="mb-1 block text-xs font-medium text-slate-700">SQL / Dump / ZIP File</label>
+            <input
+              type="file"
+              required
+              accept=".zip,.sql,.dump,.backup"
+              onChange={(e) => setRestoreFile(e.target.files?.[0] || null)}
+              className="w-full rounded-lg border border-slate-300 p-2 text-sm"
+            />
+          </div>
+
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              disabled={busyAction === 'restore-db'}
+              onClick={() => setShowRestoreDb(false)}
+              className="rounded-lg border border-slate-300 px-4 py-2 text-sm cursor-pointer disabled:opacity-60"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={busyAction === 'restore-db' || !restoreDbName.trim() || !restoreFile}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#714B67] px-4 py-2 text-sm font-semibold text-white hover:bg-[#5c3c54] disabled:opacity-60 cursor-pointer"
+            >
+              {busyAction === 'restore-db' && <Loader2 className="h-4 w-4 animate-spin" />}
+              {busyAction === 'restore-db' ? 'Uploading...' : 'Restore Database'}
+            </button>
+          </div>
+        </form>
+      </Modal>
       <Modal
         open={showCleanModal}
         onClose={() => setShowCleanModal(false)}
