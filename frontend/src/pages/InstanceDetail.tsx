@@ -71,6 +71,7 @@ export function InstanceDetail({
     etaSeconds: number
   } | null>(null)
   const [restoreJob, setRestoreJob] = useState<BackupJob | null>(null)
+  const [restoreJobs, setRestoreJobs] = useState<BackupJob[]>([])
   const [upgradeDb, setUpgradeDb] = useState('')
   const [upgradeMods, setUpgradeMods] = useState('')
   const [busyAction, setBusyAction] = useState<string | null>(null)
@@ -120,8 +121,12 @@ export function InstanceDetail({
         if (updated.status === 'completed') {
           notify(`Database "${updated.dbName}" restored successfully!`)
           api.listInstanceDatabases(instanceId).then((list) => setDbs(Array.isArray(list) ? list : [])).catch(() => {})
+          loadRestoreJobs(instanceId)
         } else if (updated.status === 'failed') {
           notify(updated.error || 'Database restore failed', 'error')
+          loadRestoreJobs(instanceId)
+        } else {
+          setRestoreJobs((prev) => prev.map((j) => (j.id === updated.id ? updated : j)))
         }
       } catch {
         // Ignore transient polling errors
@@ -208,12 +213,29 @@ export function InstanceDetail({
     }
   }
 
+  const loadRestoreJobs = async (id: string) => {
+    try {
+      const jobs = await api.listBackupJobs()
+      const filtered = Array.isArray(jobs)
+        ? jobs.filter((j) => j.instanceId === id && j.type === 'restore')
+        : []
+      setRestoreJobs(filtered)
+      const active = filtered.find((j) => j.status === 'queued' || j.status === 'running')
+      if (active) {
+        setRestoreJob(active)
+      }
+    } catch {
+      // Ignore transient errors
+    }
+  }
+
   useEffect(() => {
     if (!inst) return
     if (tab === 'domains') {
       api.getSettings().then(setSettings).catch(() => {})
     } else if (tab === 'databases') {
       api.listInstanceDatabases(inst.id).then(setDbs).catch(() => setDbs([]))
+      loadRestoreJobs(inst.id)
     } else if (tab === 'addons') {
       api.listAddons().then(setAllAddons).catch(() => {})
       api.listInstanceDatabases(inst.id).then((list) => {
@@ -1129,6 +1151,7 @@ export function InstanceDetail({
       )}
 
       {tab === 'databases' && (
+        <div className="space-y-4">
         <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
@@ -1288,6 +1311,80 @@ export function InstanceDetail({
               </tbody>
             </table>
           </div>
+        </div>
+
+        <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-semibold text-slate-900">Restore History &amp; Logs</h3>
+              <p className="text-xs text-slate-500">
+                Riwayat job restore untuk instance ini (selesai maupun gagal) beserta detail progres &amp; log.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => loadRestoreJobs(inst.id)}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+            >
+              <RefreshCw className="h-3 w-3" /> Refresh
+            </button>
+          </div>
+
+          <div className="divide-y divide-slate-100">
+            {restoreJobs.map((j) => (
+              <div key={j.id} className="flex flex-wrap items-center justify-between gap-3 py-2.5 text-xs">
+                <div className="space-y-0.5 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2 font-medium text-slate-900">
+                    <span>{j.dbName}</span>
+                    {j.fileName && <span className="font-mono text-[11px] text-slate-500">({j.fileName})</span>}
+                    {j.status === 'queued' && (
+                      <span className="rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] text-amber-700">
+                        Queued
+                      </span>
+                    )}
+                    {j.status === 'running' && (
+                      <span className="inline-flex items-center gap-1 rounded-full border border-blue-200 bg-blue-50 px-2 py-0.5 text-[11px] text-blue-700">
+                        <Loader2 className="h-3 w-3 animate-spin" /> Running {(j.progressPct ?? 0).toFixed(0)}%
+                      </span>
+                    )}
+                    {j.status === 'completed' && (
+                      <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] text-emerald-700">
+                        Completed
+                      </span>
+                    )}
+                    {j.status === 'failed' && (
+                      <span className="rounded-full border border-rose-200 bg-rose-50 px-2 py-0.5 text-[11px] text-rose-700">
+                        Failed
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-slate-500 truncate">
+                    {j.status === 'failed' ? (
+                      <span className="text-rose-600">{j.error || 'Failed'}</span>
+                    ) : (
+                      <span>{j.step || j.status}</span>
+                    )}
+                    <span className="ml-2 text-slate-400">• {new Date(j.createdAt).toLocaleString()}</span>
+                  </div>
+                </div>
+                {onOpenJob && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenJob(j.id)}
+                    className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer shrink-0"
+                  >
+                    View Logs &amp; Details
+                  </button>
+                )}
+              </div>
+            ))}
+            {restoreJobs.length === 0 && (
+              <div className="py-4 text-center text-xs text-slate-500">
+                Belum ada riwayat restore database untuk instance ini.
+              </div>
+            )}
+          </div>
+        </div>
         </div>
       )}
 

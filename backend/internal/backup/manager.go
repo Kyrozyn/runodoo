@@ -362,6 +362,7 @@ func (m *Manager) executeJob(jobID string) {
 				j.Status = models.BackupJobFailed
 				j.Error = err.Error()
 				j.Step = "Failed"
+				j.Logs = append(j.Logs, "ERROR: "+err.Error())
 				j.FinishedAt = &finished
 			})
 			return
@@ -674,6 +675,8 @@ func (m *Manager) restoreBackupWithProgress(ctx context.Context, inst models.Odo
 			"psql", "-U", pgUser, "-d", targetDBName,
 		}, pgEnv, cr, mw, mw)
 		close(doneCh)
+		lw.Flush()
+		emit(curProg.Step, totalBytes, cr.n.Load(), curProg.ProgressPct, curProg.SpeedBytesPerSec, curProg.EtaSeconds)
 		if err != nil {
 			return err
 		}
@@ -772,6 +775,8 @@ func (m *Manager) restoreBackupWithProgress(ctx context.Context, inst models.Odo
 			"pg_restore", "--no-owner", "-v", "-U", pgUser, "-d", targetDBName, pgContainerTempPath,
 		}, pgEnv, mw)
 		close(doneCh)
+		lw.Flush()
+		emit(curProg.Step, totalBytes, curProg.ProcessedBytes, curProg.ProgressPct, curProg.SpeedBytesPerSec, curProg.EtaSeconds)
 		if err != nil {
 			return err
 		}
@@ -849,6 +854,16 @@ func (w *lineLogWriter) Write(p []byte) (int, error) {
 		}
 	}
 	return len(p), nil
+}
+
+func (w *lineLogWriter) Flush() {
+	if w.buf.Len() > 0 {
+		line := w.buf.String()
+		w.buf.Reset()
+		if w.onLine != nil {
+			w.onLine(line)
+		}
+	}
 }
 
 func extractZipSafe(zipPath, tmpDir string) error {
