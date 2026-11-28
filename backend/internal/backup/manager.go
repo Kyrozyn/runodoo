@@ -709,6 +709,11 @@ func (m *Manager) restoreBackupWithProgress(ctx context.Context, inst models.Odo
 		}
 		defer os.Remove(hostDataPath)
 
+		// Detect PGDMP header version if present
+		if ver := detectPGDumpVersion(dumpSourcePath); ver != "" {
+			setStep(fmt.Sprintf("Detected PostgreSQL dump format v%s", ver))
+		}
+
 		// Count TOC items for progress estimation
 		var totalItems int64
 		tocOut, tocCode, tocErr := m.docker.Exec(ctx, inst.DBContainerName, []string{
@@ -723,70 +728,114 @@ func (m *Manager) restoreBackupWithProgress(ctx context.Context, inst models.Odo
 			}
 		}
 
-		var processedItems atomic.Int64
-		started := time.Now()
-		doneCh := make(chan struct{})
-		go func() {
-			ticker := time.NewTicker(1 * time.Second)
-			defer ticker.Stop()
-			for {
-				select {
-				case <-doneCh:
-					return
-				case <-ticker.C:
-					doneItems := processedItems.Load()
-					elapsed := time.Since(started).Seconds()
-					var pct, speed float64
-					var processedBytes, eta int64
-					if totalItems > 0 {
-						ratio := float64(doneItems) / float64(totalItems)
-						if ratio > 0.99 {
-							ratio = 0.99
-						}
-						pct = ratio * 100
-						processedBytes = int64(float64(totalBytes) * ratio)
-					}
-					if elapsed > 0.2 && processedBytes > 0 {
-						speed = float64(processedBytes) / elapsed
-						if totalBytes > processedBytes {
-							eta = int64(float64(totalBytes-processedBytes) / speed)
-						}
-					}
-					emit("Restoring PostgreSQL dump (pg_restore)...", totalBytes, processedBytes, pct, speed, eta)
+		convertWithNewerPG := func() error {
+			const compatImage = "postgres:17-alpine"
+			if !m.docker.ImageExists(ctx, compatImage) {
+				setStep("Pulling " + compatImage + " for newer dump compatibility...")
+				if err := m.docker.PullImageWithProgress(ctx, compatImage, addLog); err != nil {
+					return fmt.Errorf("failed pulling %s: %w", compatImage, err)
 				}
 			}
-		}()
+			convertedSQLName := "runodoo_converted_" + randomID() + ".sql"
+			convertedHostSQLPath := filepath.Join(pgHostTempDir, convertedSQLName)
+			defer os.Remove(convertedHostSQLPath)
 
-		var outBuf bytes.Buffer
-		lw := &lineLogWriter{
-			onLine: func(line string) {
-				addLog(line)
-				if strings.Contains(line, "processing item") ||
-					strings.Contains(line, "creating ") ||
-					strings.Contains(line, "processing data for table") ||
-					strings.Contains(line, "executing ") {
-					processedItems.Add(1)
+			setStep("Converting newer dump format to SQL using " + compatImage + "...")
+			logs, exitCode, err := m.docker.RunOneShot(ctx, docker.CreateContainerSpec{
+				Name:  "runodoo-pgrestore-" + randomID(),
+				Image: compatImage,
+				Binds: []string{pgHostTempDir + ":/work"},
+				Cmd:   []string{"pg_restore", "--no-owner", "--no-privileges", "-f", "/work/" + convertedSQLName, "/work/" + tmpFileName},
+			})
+			if logs != "" {
+				for _, l := range strings.Split(logs, "\n") {
+					addLog(l)
 				}
-			},
+			}
+			if err != nil {
+				return fmt.Errorf("compat pg_restore failed: %w", err)
+			}
+			if exitCode != 0 {
+				return fmt.Errorf("compat pg_restore failed (exit %d): %s", exitCode, strings.TrimSpace(logs))
+			}
+			return runSQLStdin(convertedHostSQLPath)
 		}
-		mw := io.MultiWriter(&outBuf, lw)
-		setStep("Restoring PostgreSQL dump (pg_restore)...")
-		code, err := m.docker.ExecStreamCombined(ctx, inst.DBContainerName, []string{
-			"pg_restore", "--no-owner", "-v", "-U", pgUser, "-d", targetDBName, pgContainerTempPath,
-		}, pgEnv, mw)
-		close(doneCh)
-		lw.Flush()
-		emit(curProg.Step, totalBytes, curProg.ProcessedBytes, curProg.ProgressPct, curProg.SpeedBytesPerSec, curProg.EtaSeconds)
-		if err != nil {
-			return err
-		}
-		if code != 0 && strings.Contains(outBuf.String(), "text format dump") {
-			setStep("Detected plain SQL dump; restoring via psql...")
-			if err := runSQLStdin(dumpSourcePath); err != nil {
+
+		if tocErr == nil && tocCode != 0 && strings.Contains(tocOut, "unsupported version") {
+			if err := convertWithNewerPG(); err != nil {
 				return err
 			}
-		} else if code != 0 {
-			return fmt.Errorf("pg_restore failed (exit %d): %s", code, strings.TrimSpace(outBuf.String()))
+		} else {
+			var processedItems atomic.Int64
+			started := time.Now()
+			doneCh := make(chan struct{})
+			go func() {
+				ticker := time.NewTicker(1 * time.Second)
+				defer ticker.Stop()
+				for {
+					select {
+					case <-doneCh:
+						return
+					case <-ticker.C:
+						doneItems := processedItems.Load()
+						elapsed := time.Since(started).Seconds()
+						var pct, speed float64
+						var processedBytes, eta int64
+						if totalItems > 0 {
+							ratio := float64(doneItems) / float64(totalItems)
+							if ratio > 0.99 {
+								ratio = 0.99
+							}
+							pct = ratio * 100
+							processedBytes = int64(float64(totalBytes) * ratio)
+						}
+						if elapsed > 0.2 && processedBytes > 0 {
+							speed = float64(processedBytes) / elapsed
+							if totalBytes > processedBytes {
+								eta = int64(float64(totalBytes-processedBytes) / speed)
+							}
+						}
+						emit("Restoring PostgreSQL dump (pg_restore)...", totalBytes, processedBytes, pct, speed, eta)
+					}
+				}
+			}()
+
+			var outBuf bytes.Buffer
+			lw := &lineLogWriter{
+				onLine: func(line string) {
+					addLog(line)
+					if strings.Contains(line, "processing item") ||
+						strings.Contains(line, "creating ") ||
+						strings.Contains(line, "processing data for table") ||
+						strings.Contains(line, "executing ") {
+						processedItems.Add(1)
+					}
+				},
+			}
+			mw := io.MultiWriter(&outBuf, lw)
+			setStep("Restoring PostgreSQL dump (pg_restore)...")
+			code, err := m.docker.ExecStreamCombined(ctx, inst.DBContainerName, []string{
+				"pg_restore", "--no-owner", "-v", "-U", pgUser, "-d", targetDBName, pgContainerTempPath,
+			}, pgEnv, mw)
+			close(doneCh)
+			lw.Flush()
+			emit(curProg.Step, totalBytes, curProg.ProcessedBytes, curProg.ProgressPct, curProg.SpeedBytesPerSec, curProg.EtaSeconds)
+			if err != nil {
+				return err
+			}
+			outStr := outBuf.String()
+			if code != 0 && strings.Contains(outStr, "unsupported version") {
+				if err := convertWithNewerPG(); err != nil {
+					return err
+				}
+			} else if code != 0 && strings.Contains(outStr, "text format dump") {
+				setStep("Detected plain SQL dump; restoring via psql...")
+				if err := runSQLStdin(dumpSourcePath); err != nil {
+					return err
+				}
+			} else if code != 0 {
+				return fmt.Errorf("pg_restore failed (exit %d): %s", code, strings.TrimSpace(outStr))
+			}
 		}
 	} else {
 		if err := runSQLStdin(sqlSourcePath); err != nil {
@@ -821,6 +870,22 @@ END$$;`, inst.DBUser, inst.DBUser)
 		}
 	}
 	return nil
+}
+
+func detectPGDumpVersion(path string) string {
+	f, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	var hdr [8]byte
+	if _, err := io.ReadFull(f, hdr[:]); err != nil {
+		return ""
+	}
+	if string(hdr[:5]) != "PGDMP" {
+		return ""
+	}
+	return fmt.Sprintf("%d.%d", hdr[5], hdr[6])
 }
 
 type countingReader struct {
