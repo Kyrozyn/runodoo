@@ -1110,10 +1110,36 @@ func (m *Manager) enrichStatus(ctx context.Context, inst models.OdooInstance, se
 		} else {
 			res.StateText = fmt.Sprintf("Stopped (exit %d)", insp.State.ExitCode)
 		}
+		live := docker.ExtractLimits(insp)
+		res.Resources.OdooLimits = models.ContainerLimits{
+			CPUCores:      live.CPUCores,
+			MemoryMB:      live.MemoryMB,
+			DiskReadIOPS:  live.DiskReadIOPS,
+			DiskWriteIOPS: live.DiskWriteIOPS,
+			DiskReadMBps:  live.DiskReadMBps,
+			DiskWriteMBps: live.DiskWriteMBps,
+		}
+		if res.Resources.DiskDevice == "" && live.DiskDevice != "" {
+			res.Resources.DiskDevice = live.DiskDevice
+		}
 	}
 
 	if dbInsp, err := m.docker.InspectContainer(ctx, inst.DBContainerName); err == nil {
 		res.DBStatus = dbInsp.State.Status
+		if inst.DBMode != models.DBModeShared {
+			liveDB := docker.ExtractLimits(dbInsp)
+			res.Resources.DBLimits = models.ContainerLimits{
+				CPUCores:      liveDB.CPUCores,
+				MemoryMB:      liveDB.MemoryMB,
+				DiskReadIOPS:  liveDB.DiskReadIOPS,
+				DiskWriteIOPS: liveDB.DiskWriteIOPS,
+				DiskReadMBps:  liveDB.DiskReadMBps,
+				DiskWriteMBps: liveDB.DiskWriteMBps,
+			}
+			if res.Resources.DiskDevice == "" && liveDB.DiskDevice != "" {
+				res.Resources.DiskDevice = liveDB.DiskDevice
+			}
+		}
 	}
 
 	// Determine primary clickable URL

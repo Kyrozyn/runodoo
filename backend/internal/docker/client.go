@@ -93,7 +93,13 @@ type ContainerInspect struct {
 		RestartPolicy struct {
 			Name string `json:"Name"`
 		} `json:"RestartPolicy"`
-		NetworkMode string `json:"NetworkMode"`
+		NetworkMode          string           `json:"NetworkMode"`
+		NanoCpus             int64            `json:"NanoCpus"`
+		Memory               int64            `json:"Memory"`
+		BlkioDeviceReadIOps  []DeviceThrottle `json:"BlkioDeviceReadIOps"`
+		BlkioDeviceWriteIOps []DeviceThrottle `json:"BlkioDeviceWriteIOps"`
+		BlkioDeviceReadBps   []DeviceThrottle `json:"BlkioDeviceReadBps"`
+		BlkioDeviceWriteBps  []DeviceThrottle `json:"BlkioDeviceWriteBps"`
 	} `json:"HostConfig"`
 	NetworkSettings struct {
 		Networks map[string]any `json:"Networks"`
@@ -114,6 +120,54 @@ type ContainerStats struct {
 type DeviceThrottle struct {
 	Path string `json:"Path"`
 	Rate int64  `json:"Rate"`
+}
+
+// LiveLimits represents the active resource limits inspected from a Docker container's HostConfig.
+type LiveLimits struct {
+	CPUCores      float64
+	MemoryMB      int64
+	DiskReadIOPS  int64
+	DiskWriteIOPS int64
+	DiskReadMBps  int64
+	DiskWriteMBps int64
+	DiskDevice    string
+}
+
+// ExtractLimits reads active CPU, memory, and block I/O limits from a ContainerInspect response.
+func ExtractLimits(insp *ContainerInspect) LiveLimits {
+	var l LiveLimits
+	if insp == nil {
+		return l
+	}
+	if insp.HostConfig.NanoCpus > 0 {
+		l.CPUCores = float64(int64(float64(insp.HostConfig.NanoCpus)/1e7+0.5)) / 100
+	}
+	if insp.HostConfig.Memory > 0 {
+		l.MemoryMB = insp.HostConfig.Memory / (1024 * 1024)
+	}
+	if len(insp.HostConfig.BlkioDeviceReadIOps) > 0 {
+		l.DiskReadIOPS = insp.HostConfig.BlkioDeviceReadIOps[0].Rate
+		l.DiskDevice = insp.HostConfig.BlkioDeviceReadIOps[0].Path
+	}
+	if len(insp.HostConfig.BlkioDeviceWriteIOps) > 0 {
+		l.DiskWriteIOPS = insp.HostConfig.BlkioDeviceWriteIOps[0].Rate
+		if l.DiskDevice == "" {
+			l.DiskDevice = insp.HostConfig.BlkioDeviceWriteIOps[0].Path
+		}
+	}
+	if len(insp.HostConfig.BlkioDeviceReadBps) > 0 {
+		l.DiskReadMBps = insp.HostConfig.BlkioDeviceReadBps[0].Rate / (1024 * 1024)
+		if l.DiskDevice == "" {
+			l.DiskDevice = insp.HostConfig.BlkioDeviceReadBps[0].Path
+		}
+	}
+	if len(insp.HostConfig.BlkioDeviceWriteBps) > 0 {
+		l.DiskWriteMBps = insp.HostConfig.BlkioDeviceWriteBps[0].Rate / (1024 * 1024)
+		if l.DiskDevice == "" {
+			l.DiskDevice = insp.HostConfig.BlkioDeviceWriteBps[0].Path
+		}
+	}
+	return l
 }
 
 type CreateContainerSpec struct {
