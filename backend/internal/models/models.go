@@ -195,9 +195,15 @@ type BackupJob struct {
 	DBName       string          `json:"dbName"`
 	BackupID     string          `json:"backupId,omitempty"`
 	FileName     string          `json:"fileName,omitempty"`
-	Step         string          `json:"step,omitempty"`
-	Error        string          `json:"error,omitempty"`
-	ScheduleID   string          `json:"scheduleId,omitempty"`
+	Step             string          `json:"step,omitempty"`
+	Error            string          `json:"error,omitempty"`
+	TotalBytes       int64           `json:"totalBytes,omitempty"`
+	ProcessedBytes   int64           `json:"processedBytes,omitempty"`
+	ProgressPct      float64         `json:"progressPct,omitempty"`
+	SpeedBytesPerSec float64         `json:"speedBytesPerSec,omitempty"`
+	EtaSeconds       int64           `json:"etaSeconds,omitempty"`
+	Logs             []string        `json:"logs,omitempty"`
+	ScheduleID       string          `json:"scheduleId,omitempty"`
 	Retention    int             `json:"retention,omitempty"`
 	ZipPath      string          `json:"-"`
 	CleanupZip   bool            `json:"-"`

@@ -202,6 +202,12 @@ export interface BackupJob {
   fileName?: string
   step?: string
   error?: string
+  totalBytes?: number
+  processedBytes?: number
+  progressPct?: number
+  speedBytesPerSec?: number
+  etaSeconds?: number
+  logs?: string[]
   scheduleId?: string
   createdAt: string
   startedAt?: string

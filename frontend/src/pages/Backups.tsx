@@ -19,7 +19,13 @@ const CRON_TEMPLATES = [
   { label: 'Yearly (Jan 1) at 02:00', cron: '0 2 1 1 *' },
 ] as const
 
-export function Backups({ notify }: { notify: (msg: string, type?: 'success' | 'error') => void }) {
+export function Backups({
+  notify,
+  onOpenJob,
+}: {
+  notify: (msg: string, type?: 'success' | 'error') => void
+  onOpenJob?: (jobId: string) => void
+}) {
   const [backups, setBackups] = useState<BackupRecord[]>([])
   const [jobs, setJobs] = useState<BackupJob[]>([])
   const [schedules, setSchedules] = useState<BackupSchedule[]>([])
@@ -287,6 +293,15 @@ export function Backups({ notify }: { notify: (msg: string, type?: 'success' | '
                   <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 border border-rose-200 px-2.5 py-0.5 text-xs font-medium text-rose-700">
                     <XCircle className="h-3 w-3" /> Failed
                   </span>
+                )}
+                {onOpenJob && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenJob(j.id)}
+                    className="rounded border border-slate-300 px-2 py-0.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+                  >
+                    Details
+                  </button>
                 )}
               </div>
             </div>

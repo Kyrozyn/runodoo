@@ -708,6 +708,85 @@ func (c *Client) execStream(ctx context.Context, idOrName string, cmd []string, 
 	return inspectRes.ExitCode, nil
 }
 
+// ExecWithStdin runs a command inside a container, streaming stdin to it and demuxing stdout/stderr.
+func (c *Client) ExecWithStdin(ctx context.Context, idOrName string, cmd []string, env []string, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
+	createPayload := map[string]any{
+		"AttachStdin":  stdin != nil,
+		"AttachStdout": true,
+		"AttachStderr": true,
+		"Tty":          false,
+		"Cmd":          cmd,
+		"Env":          env,
+	}
+	var createRes struct {
+		ID string `json:"Id"`
+	}
+	if err := c.doJSON(ctx, http.MethodPost, "/containers/"+url.PathEscape(idOrName)+"/exec", createPayload, &createRes); err != nil {
+		return -1, err
+	}
+
+	conn, err := net.DialTimeout("unix", c.socketPath, 10*time.Second)
+	if err != nil {
+		return -1, err
+	}
+	defer conn.Close()
+
+	if deadline, ok := ctx.Deadline(); ok {
+		_ = conn.SetDeadline(deadline)
+	}
+
+	startBody, _ := json.Marshal(map[string]any{"Detach": false, "Tty": false})
+	rawReq := fmt.Sprintf(
+		"POST /v1.43/exec/%s/start HTTP/1.1\r\nHost: docker\r\nContent-Type: application/json\r\nConnection: Upgrade\r\nUpgrade: tcp\r\nContent-Length: %d\r\n\r\n%s",
+		createRes.ID, len(startBody), startBody,
+	)
+	if _, err := io.WriteString(conn, rawReq); err != nil {
+		return -1, err
+	}
+
+	br := bufio.NewReader(conn)
+	req, _ := http.NewRequest(http.MethodPost, c.baseURL+"/exec/"+createRes.ID+"/start", nil)
+	resp, err := http.ReadResponse(br, req)
+	if err != nil {
+		return -1, err
+	}
+	if resp.StatusCode != http.StatusSwitchingProtocols && resp.StatusCode != http.StatusOK {
+		_ = resp.Body.Close()
+		return -1, fmt.Errorf("docker exec upgrade failed with status %d", resp.StatusCode)
+	}
+
+	stdinErrCh := make(chan error, 1)
+	if stdin != nil {
+		go func() {
+			_, copyErr := io.Copy(conn, stdin)
+			if uc, ok := conn.(*net.UnixConn); ok {
+				_ = uc.CloseWrite()
+			}
+			stdinErrCh <- copyErr
+		}()
+	} else {
+		if uc, ok := conn.(*net.UnixConn); ok {
+			_ = uc.CloseWrite()
+		}
+		stdinErrCh <- nil
+	}
+
+	if err := demuxToWriters(br, stdout, stderr); err != nil {
+		return -1, err
+	}
+	if copyErr := <-stdinErrCh; copyErr != nil {
+		return -1, copyErr
+	}
+
+	var inspectRes struct {
+		ExitCode int `json:"ExitCode"`
+	}
+	if err := c.doJSON(ctx, http.MethodGet, "/exec/"+createRes.ID+"/json", nil, &inspectRes); err != nil {
+		return -1, err
+	}
+	return inspectRes.ExitCode, nil
+}
+
 // ExecInteractive starts an interactive TTY exec session inside a container and returns the raw bidirectional connection.
 func (c *Client) ExecInteractive(ctx context.Context, idOrName string, cmd []string, env []string, rows, cols int) (string, net.Conn, *bufio.Reader, error) {
 	createPayload := map[string]any{

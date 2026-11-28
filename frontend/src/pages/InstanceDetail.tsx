@@ -28,7 +28,8 @@ import {
 } from 'lucide-react'
 import { api, type CleanMissingDBResult, type CleanMissingMode, type PythonEnvInfo } from '../api/client'
 import type { AddonModule, AddonRepo, BackupJob, ContainerStats, DatabaseInfo, DeployProgress, DomainConfig, OdooInstance, PanelSettings } from '../types'
-import { Modal, StatusBadge } from '../components/UI'
+import { formatBytes, Modal, StatusBadge } from '../components/UI'
+import { formatEta } from './BackupJobDetail'
 import { CreateDatabaseModal } from '../components/CreateDatabaseModal'
 import { ContainerTerminal } from '../components/ContainerTerminal'
 import { MonitoringTab } from '../components/MonitoringTab'
@@ -39,10 +40,12 @@ type Tab = 'overview' | 'domains' | 'databases' | 'addons' | 'python' | 'config'
 export function InstanceDetail({
   instanceId,
   onBack,
+  onOpenJob,
   notify,
 }: {
   instanceId: string
   onBack: () => void
+  onOpenJob?: (jobId: string) => void
   notify: (msg: string, type?: 'success' | 'error') => void
 }) {
   const [inst, setInst] = useState<OdooInstance | null>(null)
@@ -60,6 +63,13 @@ export function InstanceDetail({
   const [showRestoreDb, setShowRestoreDb] = useState(false)
   const [restoreDbName, setRestoreDbName] = useState('')
   const [restoreFile, setRestoreFile] = useState<File | null>(null)
+  const [uploadProgress, setUploadProgress] = useState<{
+    loaded: number
+    total: number
+    pct: number
+    speedBps: number
+    etaSeconds: number
+  } | null>(null)
   const [restoreJob, setRestoreJob] = useState<BackupJob | null>(null)
   const [upgradeDb, setUpgradeDb] = useState('')
   const [upgradeMods, setUpgradeMods] = useState('')
@@ -1147,7 +1157,7 @@ export function InstanceDetail({
 
           {restoreJob && (
             <div
-              className={`flex items-center justify-between gap-3 rounded-lg border px-4 py-2.5 text-xs ${
+              className={`space-y-2 rounded-lg border px-4 py-3 text-xs ${
                 restoreJob.status === 'failed'
                   ? 'border-rose-200 bg-rose-50 text-rose-800'
                   : restoreJob.status === 'completed'
@@ -1155,25 +1165,57 @@ export function InstanceDetail({
                     : 'border-purple-200 bg-purple-50 text-purple-900'
               }`}
             >
-              <div className="flex items-center gap-2">
-                {(restoreJob.status === 'queued' || restoreJob.status === 'running') && (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
-                )}
-                {restoreJob.status === 'completed' && <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />}
-                {restoreJob.status === 'failed' && <AlertCircle className="h-3.5 w-3.5 shrink-0" />}
-                <span>
-                  Restore <strong>{restoreJob.dbName}</strong> ({restoreJob.fileName}):{' '}
-                  {restoreJob.status === 'failed' ? restoreJob.error || 'Failed' : restoreJob.step || restoreJob.status}
-                </span>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  {(restoreJob.status === 'queued' || restoreJob.status === 'running') && (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
+                  )}
+                  {restoreJob.status === 'completed' && <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />}
+                  {restoreJob.status === 'failed' && <AlertCircle className="h-3.5 w-3.5 shrink-0" />}
+                  <span>
+                    Restore <strong>{restoreJob.dbName}</strong> ({restoreJob.fileName}):{' '}
+                    {restoreJob.status === 'failed' ? restoreJob.error || 'Failed' : restoreJob.step || restoreJob.status}
+                  </span>
+                </div>
+                <div className="flex items-center gap-3">
+                  {(restoreJob.progressPct ?? 0) > 0 && (
+                    <span className="font-mono font-semibold">
+                      {(restoreJob.progressPct ?? 0).toFixed(1)}%
+                      {restoreJob.speedBytesPerSec && restoreJob.speedBytesPerSec > 0
+                        ? ` • ${formatBytes(restoreJob.speedBytesPerSec)}/s`
+                        : ''}
+                      {restoreJob.status === 'running' && restoreJob.etaSeconds
+                        ? ` • ETA ${formatEta(restoreJob.etaSeconds)}`
+                        : ''}
+                    </span>
+                  )}
+                  {onOpenJob && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenJob(restoreJob.id)}
+                      className="font-semibold underline cursor-pointer"
+                    >
+                      View Details
+                    </button>
+                  )}
+                  {(restoreJob.status === 'completed' || restoreJob.status === 'failed') && (
+                    <button
+                      type="button"
+                      onClick={() => setRestoreJob(null)}
+                      className="font-medium underline cursor-pointer"
+                    >
+                      Dismiss
+                    </button>
+                  )}
+                </div>
               </div>
-              {(restoreJob.status === 'completed' || restoreJob.status === 'failed') && (
-                <button
-                  type="button"
-                  onClick={() => setRestoreJob(null)}
-                  className="text-xs font-medium underline cursor-pointer"
-                >
-                  Dismiss
-                </button>
+              {(restoreJob.status === 'queued' || restoreJob.status === 'running') && (
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-purple-200/70">
+                  <div
+                    className="h-full bg-[#714B67] transition-all duration-500"
+                    style={{ width: `${Math.min(100, Math.max(2, restoreJob.progressPct ?? 0))}%` }}
+                  />
+                </div>
               )}
             </div>
           )}
@@ -2137,17 +2179,25 @@ export function InstanceDetail({
               if (!confirm(`Database "${target}" already exists and will be dropped & recreated. Continue?`)) return
             }
             setBusyAction('restore-db')
+            setUploadProgress({ loaded: 0, total: restoreFile.size, pct: 0, speedBps: 0, etaSeconds: 0 })
             try {
-              const job = await api.uploadRestoreBackup(inst.id, target, restoreFile)
+              const job = await api.uploadRestoreBackup(inst.id, target, restoreFile, (p) => {
+                setUploadProgress(p)
+              })
               setRestoreJob(job)
-              notify(`Restore queued for "${target}"`)
+              notify(`Upload complete! Restore queued for "${target}"`)
               setShowRestoreDb(false)
               setRestoreDbName('')
               setRestoreFile(null)
+              setUploadProgress(null)
+              if (onOpenJob) {
+                onOpenJob(job.id)
+              }
             } catch (err) {
               notify(err instanceof Error ? err.message : 'Failed queueing restore', 'error')
             } finally {
               setBusyAction(null)
+              setUploadProgress(null)
             }
           }}
           className="space-y-4"
@@ -2200,11 +2250,36 @@ export function InstanceDetail({
             <input
               type="file"
               required
+              disabled={busyAction === 'restore-db'}
               accept=".zip,.sql,.dump,.backup"
               onChange={(e) => setRestoreFile(e.target.files?.[0] || null)}
-              className="w-full rounded-lg border border-slate-300 p-2 text-sm"
+              className="w-full rounded-lg border border-slate-300 p-2 text-sm disabled:opacity-60"
             />
           </div>
+
+          {uploadProgress && (
+            <div className="space-y-1.5 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs">
+              <div className="flex items-center justify-between font-medium text-slate-700">
+                <span>Uploading file...</span>
+                <span className="font-mono">{uploadProgress.pct.toFixed(1)}%</span>
+              </div>
+              <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200">
+                <div
+                  className="h-full bg-[#714B67] transition-all duration-150"
+                  style={{ width: `${uploadProgress.pct}%` }}
+                />
+              </div>
+              <div className="flex items-center justify-between text-[11px] text-slate-500 font-mono">
+                <span>
+                  {formatBytes(uploadProgress.loaded)} / {formatBytes(uploadProgress.total)}
+                </span>
+                <span>
+                  {uploadProgress.speedBps > 0 ? `${formatBytes(uploadProgress.speedBps)}/s` : '—'}
+                  {uploadProgress.etaSeconds > 0 ? ` • ETA ${formatEta(uploadProgress.etaSeconds)}` : ''}
+                </span>
+              </div>
+            </div>
+          )}
 
           <div className="flex justify-end gap-2">
             <button

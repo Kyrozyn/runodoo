@@ -18,6 +18,7 @@ import { InstanceDetail } from './pages/InstanceDetail'
 import { Databases } from './pages/Databases'
 import { Addons } from './pages/Addons'
 import { Backups } from './pages/Backups'
+import { BackupJobDetail } from './pages/BackupJobDetail'
 import { Containers } from './pages/Containers'
 import { Settings } from './pages/Settings'
 
@@ -61,7 +62,15 @@ export default function App() {
   const [savingPass, setSavingPass] = useState(false)
   const [page, setPage] = useState<string>('dashboard')
   const [selectedInstanceId, setSelectedInstanceId] = useState<string | null>(null)
+  const [selectedJobId, setSelectedJobId] = useState<string | null>(null)
+  const [jobReturnPage, setJobReturnPage] = useState<string>('backups')
   const [toast, setToast] = useState<{ msg: string; type: 'success' | 'error' } | null>(null)
+
+  const openBackupJob = (jobId: string, returnPage: string) => {
+    setSelectedJobId(jobId)
+    setJobReturnPage(returnPage)
+    setPage('backup-job-detail')
+  }
 
   const notify = (msg: string, type: 'success' | 'error' = 'success') => {
     setToast({ msg, type })
@@ -263,12 +272,20 @@ export default function App() {
             <InstanceDetail
               instanceId={selectedInstanceId}
               onBack={() => setPage('instances')}
+              onOpenJob={(jobId) => openBackupJob(jobId, 'instance-detail')}
               notify={notify}
             />
           )}
           {page === 'databases' && <Databases notify={notify} />}
           {page === 'addons' && <Addons notify={notify} />}
-          {page === 'backups' && <Backups notify={notify} />}
+          {page === 'backups' && <Backups notify={notify} onOpenJob={(jobId) => openBackupJob(jobId, 'backups')} />}
+          {page === 'backup-job-detail' && selectedJobId && (
+            <BackupJobDetail
+              jobId={selectedJobId}
+              backLabel={jobReturnPage === 'instance-detail' ? 'Back to Instance' : 'Back to Backups'}
+              onBack={() => setPage(jobReturnPage)}
+            />
+          )}
           {page === 'containers' && <Containers notify={notify} />}
           {page === 'settings' && <Settings notify={notify} />}
         </ErrorBoundary>

@@ -2,6 +2,7 @@ package backup
 
 import (
 	"archive/zip"
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -13,6 +14,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/robfig/cron/v3"
@@ -338,7 +340,22 @@ func (m *Manager) executeJob(jobID string) {
 
 	case models.BackupJobRestore:
 		setStep("Preparing restore...")
-		err := m.restoreBackupWithStep(ctx, inst, job.ZipPath, job.DBName, setStep)
+		onProgress := func(p restoreProgress) {
+			_ = m.updateJob(jobID, func(j *models.BackupJob) {
+				if p.Step != "" {
+					j.Step = p.Step
+				}
+				j.TotalBytes = p.TotalBytes
+				j.ProcessedBytes = p.ProcessedBytes
+				j.ProgressPct = p.ProgressPct
+				j.SpeedBytesPerSec = p.SpeedBytesPerSec
+				j.EtaSeconds = p.EtaSeconds
+				if len(p.Logs) > 0 {
+					j.Logs = p.Logs
+				}
+			})
+		}
+		err := m.restoreBackupWithProgress(ctx, inst, job.ZipPath, job.DBName, onProgress)
 		finished := time.Now()
 		if err != nil {
 			_ = m.updateJob(jobID, func(j *models.BackupJob) {
@@ -352,6 +369,11 @@ func (m *Manager) executeJob(jobID string) {
 		_ = m.updateJob(jobID, func(j *models.BackupJob) {
 			j.Status = models.BackupJobCompleted
 			j.Step = "Completed"
+			j.ProgressPct = 100
+			if j.TotalBytes > 0 {
+				j.ProcessedBytes = j.TotalBytes
+			}
+			j.EtaSeconds = 0
 			j.FinishedAt = &finished
 		})
 	}
@@ -496,19 +518,65 @@ func (m *Manager) createBackupWithStep(ctx context.Context, inst models.OdooInst
 	return &rec, nil
 }
 
-// RestoreBackup restores a .zip, .sql, or .dump/.backup file into targetDBName.
-func (m *Manager) RestoreBackup(ctx context.Context, inst models.OdooInstance, archivePath, targetDBName string) error {
-	return m.restoreBackupWithStep(ctx, inst, archivePath, targetDBName, nil)
+type restoreProgress struct {
+	Step             string
+	TotalBytes       int64
+	ProcessedBytes   int64
+	ProgressPct      float64
+	SpeedBytesPerSec float64
+	EtaSeconds       int64
+	Logs             []string
 }
 
-func (m *Manager) restoreBackupWithStep(ctx context.Context, inst models.OdooInstance, archivePath, targetDBName string, onStep func(string)) error {
+// RestoreBackup restores a .zip, .sql, or .dump/.backup file into targetDBName.
+func (m *Manager) RestoreBackup(ctx context.Context, inst models.OdooInstance, archivePath, targetDBName string) error {
+	return m.restoreBackupWithProgress(ctx, inst, archivePath, targetDBName, nil)
+}
+
+func (m *Manager) restoreBackupWithProgress(ctx context.Context, inst models.OdooInstance, archivePath, targetDBName string, onProgress func(restoreProgress)) error {
 	if targetDBName == "" {
 		return fmt.Errorf("target database name is required")
 	}
-	step := func(msg string) {
-		if onStep != nil {
-			onStep(msg)
+
+	var (
+		logMu   sync.Mutex
+		logBuf  []string
+		curProg restoreProgress
+	)
+	addLog := func(line string) {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			return
 		}
+		logMu.Lock()
+		logBuf = append(logBuf, line)
+		if len(logBuf) > 120 {
+			logBuf = logBuf[len(logBuf)-120:]
+		}
+		logMu.Unlock()
+	}
+	emit := func(step string, total, processed int64, pct, speed float64, eta int64) {
+		if onProgress == nil {
+			return
+		}
+		logMu.Lock()
+		logsCopy := make([]string, len(logBuf))
+		copy(logsCopy, logBuf)
+		logMu.Unlock()
+		curProg = restoreProgress{
+			Step:             step,
+			TotalBytes:       total,
+			ProcessedBytes:   processed,
+			ProgressPct:      pct,
+			SpeedBytesPerSec: speed,
+			EtaSeconds:       eta,
+			Logs:             logsCopy,
+		}
+		onProgress(curProg)
+	}
+	setStep := func(msg string) {
+		addLog(msg)
+		emit(msg, curProg.TotalBytes, curProg.ProcessedBytes, curProg.ProgressPct, curProg.SpeedBytesPerSec, curProg.EtaSeconds)
 	}
 
 	ext := strings.ToLower(filepath.Ext(archivePath))
@@ -526,7 +594,7 @@ func (m *Manager) restoreBackupWithStep(ctx context.Context, inst models.OdooIns
 		}
 		defer os.RemoveAll(tmpDir)
 
-		step("Extracting backup archive...")
+		setStep("Extracting backup archive...")
 		if err := extractZipSafe(archivePath, tmpDir); err != nil {
 			return err
 		}
@@ -544,71 +612,185 @@ func (m *Manager) restoreBackupWithStep(ctx context.Context, inst models.OdooIns
 	}
 
 	// Recreate target database cleanly (DropDatabase also removes any old filestore)
-	step("Recreating target database...")
+	setStep("Recreating target database...")
 	_ = m.db.DropDatabase(ctx, inst, targetDBName)
 	if err := m.db.CreateDatabase(ctx, inst, targetDBName); err != nil {
 		return fmt.Errorf("failed creating target database: %w", err)
 	}
 
-	// Stage the SQL or dump file inside pgdata (mounted at /var/lib/postgresql/data in Postgres container)
-	var pgHostTempDir string
-	if inst.DBMode == models.DBModeShared {
-		pgHostTempDir = filepath.Join(m.cfg.DataDir, "postgres-shared")
-	} else {
-		pgHostTempDir = filepath.Join(m.cfg.InstancesDir(), inst.Name, "pgdata")
-	}
-	tmpExt := ".sql"
-	srcDataPath := sqlSourcePath
-	if dumpSourcePath != "" {
-		tmpExt = ext
-		srcDataPath = dumpSourcePath
-	}
-	tmpFileName := "runodoo_restore_" + randomID() + tmpExt
-	hostDataPath := filepath.Join(pgHostTempDir, tmpFileName)
-	pgContainerTempPath := "/var/lib/postgresql/data/" + tmpFileName
-
-	if err := copyFile(srcDataPath, hostDataPath); err != nil {
-		return err
-	}
-	defer os.Remove(hostDataPath)
-
 	pgUser, pgPass := m.db.AdminCredsForInstance(inst)
 	pgEnv := []string{"PGPASSWORD=" + pgPass}
 
-	if dumpSourcePath != "" {
-		step("Restoring PostgreSQL dump (pg_restore)...")
-		out, code, err := m.docker.Exec(ctx, inst.DBContainerName, []string{
-			"pg_restore", "--no-owner", "-U", pgUser, "-d", targetDBName, pgContainerTempPath,
-		}, pgEnv)
+	runSQLStdin := func(path string) error {
+		fi, err := os.Stat(path)
 		if err != nil {
 			return err
 		}
-		if code != 0 && strings.Contains(out, "text format dump") {
-			step("Detected plain SQL dump; restoring via psql...")
-			out, code, err = m.docker.Exec(ctx, inst.DBContainerName, []string{
-				"psql", "-U", pgUser, "-d", targetDBName, "-f", pgContainerTempPath,
-			}, pgEnv)
-			if err != nil {
-				return err
+		totalBytes := fi.Size()
+		f, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+
+		cr := &countingReader{r: f}
+		started := time.Now()
+		doneCh := make(chan struct{})
+		go func() {
+			ticker := time.NewTicker(1 * time.Second)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-doneCh:
+					return
+				case <-ticker.C:
+					read := cr.n.Load()
+					elapsed := time.Since(started).Seconds()
+					var speed float64
+					var eta int64
+					var pct float64
+					if elapsed > 0.2 {
+						speed = float64(read) / elapsed
+					}
+					if totalBytes > 0 {
+						pct = float64(read) * 100 / float64(totalBytes)
+						if pct > 99 {
+							pct = 99
+						}
+						if speed > 0 && read < totalBytes {
+							eta = int64(float64(totalBytes-read) / speed)
+						}
+					}
+					emit("Restoring SQL dump (psql)...", totalBytes, read, pct, speed, eta)
+				}
+			}
+		}()
+
+		var outBuf bytes.Buffer
+		lw := &lineLogWriter{onLine: addLog}
+		mw := io.MultiWriter(&outBuf, lw)
+		setStep("Restoring SQL dump (psql)...")
+		code, err := m.docker.ExecWithStdin(ctx, inst.DBContainerName, []string{
+			"psql", "-U", pgUser, "-d", targetDBName,
+		}, pgEnv, cr, mw, mw)
+		close(doneCh)
+		if err != nil {
+			return err
+		}
+		if code != 0 {
+			return fmt.Errorf("psql restore failed (exit %d): %s", code, strings.TrimSpace(outBuf.String()))
+		}
+		return nil
+	}
+
+	if dumpSourcePath != "" {
+		fi, err := os.Stat(dumpSourcePath)
+		if err != nil {
+			return err
+		}
+		totalBytes := fi.Size()
+
+		var pgHostTempDir string
+		if inst.DBMode == models.DBModeShared {
+			pgHostTempDir = filepath.Join(m.cfg.DataDir, "postgres-shared")
+		} else {
+			pgHostTempDir = filepath.Join(m.cfg.InstancesDir(), inst.Name, "pgdata")
+		}
+		tmpFileName := "runodoo_restore_" + randomID() + ext
+		hostDataPath := filepath.Join(pgHostTempDir, tmpFileName)
+		pgContainerTempPath := "/var/lib/postgresql/data/" + tmpFileName
+
+		setStep("Staging dump file...")
+		if err := copyFile(dumpSourcePath, hostDataPath); err != nil {
+			return err
+		}
+		defer os.Remove(hostDataPath)
+
+		// Count TOC items for progress estimation
+		var totalItems int64
+		tocOut, tocCode, tocErr := m.docker.Exec(ctx, inst.DBContainerName, []string{
+			"pg_restore", "-l", pgContainerTempPath,
+		}, pgEnv)
+		if tocErr == nil && tocCode == 0 {
+			for _, l := range strings.Split(tocOut, "\n") {
+				trimmed := strings.TrimSpace(l)
+				if trimmed != "" && !strings.HasPrefix(trimmed, ";") {
+					totalItems++
+				}
 			}
 		}
-		if code != 0 {
-			return fmt.Errorf("pg_restore failed (exit %d): %s", code, strings.TrimSpace(out))
+
+		var processedItems atomic.Int64
+		started := time.Now()
+		doneCh := make(chan struct{})
+		go func() {
+			ticker := time.NewTicker(1 * time.Second)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-doneCh:
+					return
+				case <-ticker.C:
+					doneItems := processedItems.Load()
+					elapsed := time.Since(started).Seconds()
+					var pct, speed float64
+					var processedBytes, eta int64
+					if totalItems > 0 {
+						ratio := float64(doneItems) / float64(totalItems)
+						if ratio > 0.99 {
+							ratio = 0.99
+						}
+						pct = ratio * 100
+						processedBytes = int64(float64(totalBytes) * ratio)
+					}
+					if elapsed > 0.2 && processedBytes > 0 {
+						speed = float64(processedBytes) / elapsed
+						if totalBytes > processedBytes {
+							eta = int64(float64(totalBytes-processedBytes) / speed)
+						}
+					}
+					emit("Restoring PostgreSQL dump (pg_restore)...", totalBytes, processedBytes, pct, speed, eta)
+				}
+			}
+		}()
+
+		var outBuf bytes.Buffer
+		lw := &lineLogWriter{
+			onLine: func(line string) {
+				addLog(line)
+				if strings.Contains(line, "processing item") ||
+					strings.Contains(line, "creating ") ||
+					strings.Contains(line, "processing data for table") ||
+					strings.Contains(line, "executing ") {
+					processedItems.Add(1)
+				}
+			},
 		}
-	} else {
-		step("Restoring SQL dump (psql)...")
-		out, code, err := m.docker.Exec(ctx, inst.DBContainerName, []string{
-			"psql", "-U", pgUser, "-d", targetDBName, "-f", pgContainerTempPath,
-		}, pgEnv)
+		mw := io.MultiWriter(&outBuf, lw)
+		setStep("Restoring PostgreSQL dump (pg_restore)...")
+		code, err := m.docker.ExecStreamCombined(ctx, inst.DBContainerName, []string{
+			"pg_restore", "--no-owner", "-v", "-U", pgUser, "-d", targetDBName, pgContainerTempPath,
+		}, pgEnv, mw)
+		close(doneCh)
 		if err != nil {
 			return err
 		}
-		if code != 0 {
-			return fmt.Errorf("psql restore failed (exit %d): %s", code, strings.TrimSpace(out))
+		if code != 0 && strings.Contains(outBuf.String(), "text format dump") {
+			setStep("Detected plain SQL dump; restoring via psql...")
+			if err := runSQLStdin(dumpSourcePath); err != nil {
+				return err
+			}
+		} else if code != 0 {
+			return fmt.Errorf("pg_restore failed (exit %d): %s", code, strings.TrimSpace(outBuf.String()))
+		}
+	} else {
+		if err := runSQLStdin(sqlSourcePath); err != nil {
+			return err
 		}
 	}
 
 	// Transfer ownership of restored objects to instance's DB user
+	setStep("Reassigning database object ownership...")
 	reassignSQL := fmt.Sprintf(`DO $$
 DECLARE r record;
 BEGIN
@@ -626,7 +808,7 @@ END$$;`, inst.DBUser, inst.DBUser)
 	// Restore filestore if included in backup (.zip)
 	if srcFS != "" {
 		if info, err := os.Stat(srcFS); err == nil && info.IsDir() {
-			step("Restoring filestore...")
+			setStep("Restoring filestore...")
 			dstFS := filepath.Join(m.cfg.InstancesDir(), inst.Name, "data", "filestore", targetDBName)
 			_ = os.RemoveAll(dstFS)
 			_ = os.MkdirAll(dstFS, 0o777)
@@ -634,6 +816,39 @@ END$$;`, inst.DBUser, inst.DBUser)
 		}
 	}
 	return nil
+}
+
+type countingReader struct {
+	r io.Reader
+	n atomic.Int64
+}
+
+func (c *countingReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	if n > 0 {
+		c.n.Add(int64(n))
+	}
+	return n, err
+}
+
+type lineLogWriter struct {
+	buf    bytes.Buffer
+	onLine func(string)
+}
+
+func (w *lineLogWriter) Write(p []byte) (int, error) {
+	w.buf.Write(p)
+	for {
+		idx := bytes.IndexByte(w.buf.Bytes(), '\n')
+		if idx < 0 {
+			break
+		}
+		line := string(w.buf.Next(idx + 1))
+		if w.onLine != nil {
+			w.onLine(line)
+		}
+	}
+	return len(p), nil
 }
 
 func extractZipSafe(zipPath, tmpDir string) error {

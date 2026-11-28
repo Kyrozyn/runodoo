@@ -150,6 +150,7 @@ func (s *Server) Routes() http.Handler {
 	protected.HandleFunc("GET /api/backups", s.handleListBackups)
 	protected.HandleFunc("POST /api/backups", s.handleCreateBackup)
 	protected.HandleFunc("GET /api/backup-jobs", s.handleListBackupJobs)
+	protected.HandleFunc("GET /api/backup-jobs/{id}", s.handleGetBackupJob)
 	protected.HandleFunc("DELETE /api/backup-jobs", s.handleClearBackupJobs)
 	protected.HandleFunc("GET /api/backups/{id}/download", s.handleDownloadBackup)
 	protected.HandleFunc("POST /api/backups/{id}/restore", s.handleRestoreBackup)
@@ -1413,6 +1414,18 @@ func (s *Server) handleListBackups(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleListBackupJobs(w http.ResponseWriter, r *http.Request) {
 	st := s.store.Get()
 	writeJSON(w, http.StatusOK, st.BackupJobs)
+}
+
+func (s *Server) handleGetBackupJob(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	st := s.store.Get()
+	for _, j := range st.BackupJobs {
+		if j.ID == id {
+			writeJSON(w, http.StatusOK, j)
+			return
+		}
+	}
+	writeErr(w, http.StatusNotFound, "backup job not found")
 }
 
 func (s *Server) handleClearBackupJobs(w http.ResponseWriter, r *http.Request) {

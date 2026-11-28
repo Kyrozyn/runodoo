@@ -364,6 +364,7 @@ export const api = {
   createBackup: (instanceId: string, dbName: string) =>
     request<BackupJob>('/api/backups', { method: 'POST', body: JSON.stringify({ instanceId, dbName }) }),
   listBackupJobs: () => request<BackupJob[]>('/api/backup-jobs'),
+  getBackupJob: (id: string) => request<BackupJob>(`/api/backup-jobs/${encodeURIComponent(id)}`),
   clearBackupJobs: () => request<{ ok: boolean }>('/api/backup-jobs', { method: 'DELETE' }),
   downloadBackupUrl: (id: string) => `/api/backups/${id}/download?token=${encodeURIComponent(getToken() || '')}`,
   restoreBackup: (id: string, instanceId: string, targetDbName: string) =>
@@ -371,13 +372,57 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ instanceId, targetDbName }),
     }),
-  uploadRestoreBackup: (instanceId: string, targetDbName: string, file: File) => {
-    const fd = new FormData()
-    fd.append('instanceId', instanceId)
-    fd.append('targetDbName', targetDbName)
-    fd.append('file', file)
-    return request<BackupJob>('/api/backups/upload-restore', { method: 'POST', body: fd })
-  },
+  uploadRestoreBackup: (
+    instanceId: string,
+    targetDbName: string,
+    file: File,
+    onProgress?: (p: { loaded: number; total: number; pct: number; speedBps: number; etaSeconds: number }) => void
+  ) =>
+    new Promise<BackupJob>((resolve, reject) => {
+      const fd = new FormData()
+      fd.append('instanceId', instanceId)
+      fd.append('targetDbName', targetDbName)
+      fd.append('file', file)
+
+      const xhr = new XMLHttpRequest()
+      xhr.open('POST', '/api/backups/upload-restore')
+      const token = getToken()
+      if (token) {
+        xhr.setRequestHeader('Authorization', `Bearer ${token}`)
+      }
+
+      const startedAt = Date.now()
+      xhr.upload.onprogress = (ev) => {
+        if (!onProgress || !ev.lengthComputable || ev.total <= 0) return
+        const elapsed = (Date.now() - startedAt) / 1000
+        const speedBps = elapsed > 0.1 ? ev.loaded / elapsed : 0
+        const pct = Math.min(100, (ev.loaded * 100) / ev.total)
+        const etaSeconds = speedBps > 0 ? Math.max(0, Math.round((ev.total - ev.loaded) / speedBps)) : 0
+        onProgress({ loaded: ev.loaded, total: ev.total, pct, speedBps, etaSeconds })
+      }
+
+      xhr.onload = () => {
+        if (xhr.status === 401) {
+          clearToken()
+          window.dispatchEvent(new Event('runodoo:unauthorized'))
+          reject(new Error('Unauthorized'))
+          return
+        }
+        let data: Record<string, unknown> = {}
+        try {
+          data = JSON.parse(xhr.responseText || '{}')
+        } catch {
+          data = {}
+        }
+        if (xhr.status >= 200 && xhr.status < 300) {
+          resolve(data as unknown as BackupJob)
+        } else {
+          reject(new Error((typeof data.error === 'string' && data.error) || `Request failed (${xhr.status})`))
+        }
+      }
+      xhr.onerror = () => reject(new Error('Network error during upload'))
+      xhr.send(fd)
+    }),
   deleteBackup: (id: string) => request<{ ok: boolean }>(`/api/backups/${id}`, { method: 'DELETE' }),
   listSchedules: () => request<BackupSchedule[]>('/api/backup-schedules'),
   createSchedule: (payload: { instanceId: string; dbName: string; cronExpression: string; retentionCount: number }) =>
