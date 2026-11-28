@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { AlertTriangle, Cpu, Gauge, HardDrive, Loader2, Play, RotateCw, Save } from 'lucide-react'
+import { AlertTriangle, Cpu, Gauge, HardDrive, Loader2, Play, RotateCcw, RotateCw, Save } from 'lucide-react'
 import { api } from '../api/client'
 import type { ContainerLimits, DiskBenchmark, OdooInstance, SystemInfo } from '../types'
 
@@ -309,17 +309,16 @@ export function ContainerLimitsCard({
     }
   }
 
-  const handleSave = async (e: React.FormEvent) => {
-    e.preventDefault()
+  const applyLimits = async (nextOdoo: ContainerLimits, nextDb: ContainerLimits, successMsg: string) => {
     setErrorMsg(null)
     setSaving(true)
     try {
       await api.updateInstanceLimits(instance.id, {
-        odooLimits,
-        dbLimits,
+        odooLimits: nextOdoo,
+        dbLimits: nextDb,
         diskDevice: diskDevice.trim(),
       })
-      notify('Container resource limits saved & applied!')
+      notify(successMsg)
       onUpdated()
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Failed applying resource limits'
@@ -328,6 +327,20 @@ export function ContainerLimitsCard({
     } finally {
       setSaving(false)
     }
+  }
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault()
+    await applyLimits(odooLimits, dbLimits, 'Container resource limits saved & applied!')
+  }
+
+  const handleResetAll = async () => {
+    if (!confirm('Reset semua resource limits (Odoo & PostgreSQL) menjadi Unlimited dan terapkan sekarang?')) return
+    const emptyOdoo = { ...EMPTY_LIMITS }
+    const emptyDb = { ...EMPTY_LIMITS }
+    setOdooLimits(emptyOdoo)
+    setDbLimits(emptyDb)
+    await applyLimits(emptyOdoo, emptyDb, 'All resource limits reset to Unlimited & applied!')
   }
 
   const detectedDevice = benchmark?.blockDevice || sysInfo?.blockDevice || ''
@@ -461,14 +474,25 @@ export function ContainerLimitsCard({
             )}
           </div>
 
-          <button
-            type="submit"
-            disabled={saving}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-[#714B67] px-5 py-2 text-sm font-semibold text-white hover:bg-[#5c3c54] disabled:opacity-60 cursor-pointer"
-          >
-            {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
-            {saving ? 'Applying Limits...' : 'Save & Apply Limits'}
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={saving}
+              onClick={handleResetAll}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60 cursor-pointer"
+            >
+              <RotateCcw className="h-4 w-4" />
+              Reset All Limits
+            </button>
+            <button
+              type="submit"
+              disabled={saving}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#714B67] px-5 py-2 text-sm font-semibold text-white hover:bg-[#5c3c54] disabled:opacity-60 cursor-pointer"
+            >
+              {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+              {saving ? 'Applying Limits...' : 'Save & Apply Limits'}
+            </button>
+          </div>
         </div>
       </form>
     </div>
