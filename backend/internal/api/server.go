@@ -190,6 +190,7 @@ func (s *Server) Routes() http.Handler {
 	protected.HandleFunc("POST /api/instances/{id}/pgadmin/account", s.handlePGAdminAccount)
 	protected.HandleFunc("POST /api/instances/{id}/pgadmin/ssl", s.handlePGAdminSSL)
 	protected.HandleFunc("POST /api/instances/{id}/pgadmin/control", s.handlePGAdminControl)
+	protected.HandleFunc("POST /api/instances/{id}/pgadmin/resync", s.handlePGAdminResync)
 	protected.HandleFunc("DELETE /api/instances/{id}/pgadmin", s.handlePGAdminUninstall)
 
 	mux.Handle("/api/", s.auth.Middleware(protected))
@@ -2038,6 +2039,20 @@ func (s *Server) handlePGAdminControl(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, s.pgadmin.Status(r.Context(), inst))
+}
+
+func (s *Server) handlePGAdminResync(w http.ResponseWriter, r *http.Request) {
+	inst, ok := s.store.FindInstance(r.PathValue("id"))
+	if !ok {
+		writeErr(w, http.StatusNotFound, "instance not found")
+		return
+	}
+	status, err := s.pgadmin.Resync(r.Context(), inst)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, status)
 }
 
 func (s *Server) handlePGAdminUninstall(w http.ResponseWriter, r *http.Request) {

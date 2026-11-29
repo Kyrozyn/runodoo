@@ -457,6 +457,38 @@ func (m *Manager) Control(ctx context.Context, inst models.OdooInstance, action 
 	}
 }
 
+// Resync re-writes pgAdmin servers.json/pgpass, recreates the container with latest config/env, and syncs Nginx.
+func (m *Manager) Resync(ctx context.Context, inst models.OdooInstance) (PGAdminStatus, error) {
+	cfg := inst.PGAdmin
+	if !cfg.Installed {
+		return PGAdminStatus{}, fmt.Errorf("pgAdmin is not installed for this instance")
+	}
+	cfg.ContainerName = containerNameFor(inst)
+	if cfg.HTTPPort == 0 {
+		cfg.HTTPPort = m.nextPGAdminPort()
+	}
+	if cfg.Email == "" {
+		cfg.Email = "admin@runodoo.local"
+	}
+	if cfg.Password == "" {
+		cfg.Password = randomPassword()
+	}
+
+	// Reset pgadmin4.db so updated servers.json / PGPASSFILE / credentials apply cleanly
+	_ = os.Remove(filepath.Join(m.instPGAdminDir(inst), "data", "pgadmin4.db"))
+	if err := m.deployContainer(ctx, inst, cfg, nil); err != nil {
+		return PGAdminStatus{}, err
+	}
+	if err := m.savePGAdminConfig(inst.ID, cfg); err != nil {
+		return PGAdminStatus{}, err
+	}
+	if err := m.proxy.SyncAll(ctx); err != nil {
+		return PGAdminStatus{}, err
+	}
+	updated, _ := m.store.FindInstance(inst.ID)
+	return m.Status(ctx, updated), nil
+}
+
 func (m *Manager) Uninstall(ctx context.Context, inst models.OdooInstance, removeData bool) (PGAdminStatus, error) {
 	cName := containerNameFor(inst)
 	_ = m.docker.StopContainer(ctx, cName, 10)

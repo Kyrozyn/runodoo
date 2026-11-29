@@ -750,7 +750,7 @@ export function Settings({ notify }: { notify: (msg: string, type?: 'success' | 
               <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3.5 space-y-1">
                 <div className="font-semibold text-slate-900">Multi-Version Odoo</div>
                 <p className="text-slate-600">
-                  Deploy and manage Odoo 13–19 containers with isolated configs, custom Python packages, and web terminal.
+                  Deploy and manage Odoo 17–20 containers with isolated configs, custom Python packages, and web terminal.
                 </p>
               </div>
               <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3.5 space-y-1">

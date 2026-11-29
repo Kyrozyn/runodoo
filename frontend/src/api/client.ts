@@ -540,6 +540,10 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ action }),
     }),
+  pgadminResync: (instanceId: string) =>
+    request<PGAdminStatus>(`/api/instances/${instanceId}/pgadmin/resync`, {
+      method: 'POST',
+    }),
   pgadminUninstall: (instanceId: string, removeData = true) =>
     request<PGAdminStatus>(
       `/api/instances/${instanceId}/pgadmin?removeData=${removeData ? 'true' : 'false'}`,

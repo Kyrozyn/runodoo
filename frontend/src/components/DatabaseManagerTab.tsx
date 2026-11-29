@@ -221,6 +221,20 @@ export function DatabaseManagerTab({
     }
   }
 
+  const handleResync = async () => {
+    setBusy('resync')
+    try {
+      const res = await api.pgadminResync(instance.id)
+      setStatus(res)
+      syncForm(res)
+      notify('pgAdmin configuration, server list & Nginx resynced!')
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Resync failed', 'error')
+    } finally {
+      setBusy(null)
+    }
+  }
+
   const handleUninstall = async () => {
     if (!confirm(`Uninstall pgAdmin for "${instance.name}"? Container and pgAdmin settings will be removed.`)) return
     setBusy('uninstall')
@@ -419,6 +433,15 @@ export function DatabaseManagerTab({
               className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60 cursor-pointer"
             >
               <RotateCw className="h-3.5 w-3.5" /> Restart
+            </button>
+            <button
+              type="button"
+              disabled={busy !== null}
+              onClick={handleResync}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60 cursor-pointer"
+            >
+              {busy === 'resync' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
+              {busy === 'resync' ? 'Resyncing...' : 'Resync'}
             </button>
             <button
               type="button"
