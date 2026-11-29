@@ -34,6 +34,7 @@ func NewManager(cfg *config.Config, st *store.Store, dc *docker.Client, db *data
 }
 
 type PGAdminStatus struct {
+	Shared           bool                 `json:"shared"`
 	Config           models.PGAdminConfig `json:"config"`
 	ContainerStatus  string               `json:"containerStatus"`
 	PrimaryURL       string               `json:"primaryUrl"`
@@ -60,24 +61,58 @@ type UpdateConfigRequest struct {
 	Domains                 *[]models.DomainConfig `json:"domains,omitempty"`
 }
 
+func isSharedMode(inst models.OdooInstance) bool {
+	return inst.DBMode == models.DBModeShared
+}
+
 func containerNameFor(inst models.OdooInstance) string {
+	if isSharedMode(inst) {
+		return "runodoo-pgadmin-shared"
+	}
 	if inst.PGAdmin.ContainerName != "" {
 		return inst.PGAdmin.ContainerName
 	}
 	return "runodoo-pgadmin-" + inst.Name
 }
 
+func rootSubdomainFor(inst models.OdooInstance, rootDomain string) string {
+	norm := proxy.NormalizeDomain(rootDomain)
+	if norm == "" {
+		return ""
+	}
+	if isSharedMode(inst) {
+		return "pgadmin." + norm
+	}
+	return "pgadmin." + inst.Name + "." + norm
+}
+
+func (m *Manager) getConfig(inst models.OdooInstance) models.PGAdminConfig {
+	if isSharedMode(inst) {
+		return m.store.Get().SharedPGAdmin
+	}
+	return inst.PGAdmin
+}
+
 func (m *Manager) instPGAdminDir(inst models.OdooInstance) string {
+	if isSharedMode(inst) {
+		return filepath.Join(m.cfg.DataDir, "pgadmin-shared")
+	}
 	return filepath.Join(m.cfg.InstancesDir(), inst.Name, "pgadmin")
 }
 
 func (m *Manager) hostInstPGAdminDir(inst models.OdooInstance) string {
+	if isSharedMode(inst) {
+		return filepath.Join(m.cfg.HostDataDir, "pgadmin-shared")
+	}
 	return filepath.Join(m.cfg.HostInstancesDir(), inst.Name, "pgadmin")
 }
 
 func (m *Manager) nextPGAdminPort() int {
 	st := m.store.Get()
 	used := map[int]bool{}
+	if st.SharedPGAdmin.HTTPPort > 0 {
+		used[st.SharedPGAdmin.HTTPPort] = true
+	}
 	for _, i := range st.Instances {
 		used[i.HTTPPort] = true
 		used[i.LongpollingPort] = true
@@ -95,27 +130,26 @@ func (m *Manager) nextPGAdminPort() int {
 	return port
 }
 
-func (m *Manager) dbCredsForPGAdmin(inst models.OdooInstance) (host, user, pass, maintDB string) {
+func (m *Manager) dbCredsForPGAdmin(inst models.OdooInstance) (host, user, pass, maintDB, serverName string) {
+	if isSharedMode(inst) {
+		st := m.store.Get()
+		host = st.SharedPostgres.ContainerName
+		if host == "" {
+			host = inst.DBContainerName
+		}
+		return host, st.SharedPostgres.SuperUser, st.SharedPostgres.SuperPassword, "postgres", "Shared PostgreSQL"
+	}
 	host = inst.DBContainerName
 	if host == "" {
 		host = inst.DBHost
 	}
-	if inst.DBMode == models.DBModeShared {
-		user = inst.DBUser
-		pass = inst.DBPassword
-		maintDB = inst.DefaultDBName
-		if maintDB == "" {
-			maintDB = "postgres"
-		}
-		return host, user, pass, maintDB
-	}
 	user, pass = m.db.AdminCredsForInstance(inst)
-	return host, user, pass, "postgres"
+	return host, user, pass, "postgres", inst.Name + " PostgreSQL"
 }
 
 func (m *Manager) Status(ctx context.Context, inst models.OdooInstance) PGAdminStatus {
 	st := m.store.Get()
-	cfg := inst.PGAdmin
+	cfg := m.getConfig(inst)
 	cfg.ContainerName = containerNameFor(inst)
 	if cfg.Domains == nil {
 		cfg.Domains = []models.DomainConfig{}
@@ -132,8 +166,9 @@ func (m *Manager) Status(ctx context.Context, inst models.OdooInstance) PGAdminS
 		cStatus = insp.State.Status
 	}
 
-	dbHost, dbUser, _, _ := m.dbCredsForPGAdmin(inst)
+	dbHost, dbUser, _, _, _ := m.dbCredsForPGAdmin(inst)
 	res := PGAdminStatus{
+		Shared:          isSharedMode(inst),
 		Config:          cfg,
 		ContainerStatus: cStatus,
 		DBHost:          dbHost,
@@ -145,7 +180,7 @@ func (m *Manager) Status(ctx context.Context, inst models.OdooInstance) PGAdminS
 		if cfg.RootSubdomainSSL {
 			scheme = "https"
 		}
-		sub := "pgadmin." + inst.Name + "." + proxy.NormalizeDomain(st.Settings.RootDomain)
+		sub := rootSubdomainFor(inst, st.Settings.RootDomain)
 		res.RootSubdomainURL = fmt.Sprintf("%s://%s", scheme, sub)
 		res.PrimaryURL = res.RootSubdomainURL
 	}
@@ -165,7 +200,7 @@ func (m *Manager) Status(ctx context.Context, inst models.OdooInstance) PGAdminS
 	return res
 }
 
-func (m *Manager) writePGAdminFiles(inst models.OdooInstance) error {
+func (m *Manager) writePGAdminFiles(inst models.OdooInstance, cfg models.PGAdminConfig) error {
 	baseDir := m.instPGAdminDir(inst)
 	dataDir := filepath.Join(baseDir, "data")
 	if err := os.MkdirAll(dataDir, 0o777); err != nil {
@@ -173,18 +208,19 @@ func (m *Manager) writePGAdminFiles(inst models.OdooInstance) error {
 	}
 	_ = os.Chown(dataDir, 5050, 5050)
 
-	dbHost, dbUser, dbPass, maintDB := m.dbCredsForPGAdmin(inst)
+	dbHost, dbUser, dbPass, maintDB, serverName := m.dbCredsForPGAdmin(inst)
 
 	serversDoc := map[string]any{
 		"Servers": map[string]any{
 			"1": map[string]any{
-				"Name":          inst.Name + " PostgreSQL",
+				"Name":          serverName,
 				"Group":         "Servers",
 				"Host":          dbHost,
 				"Port":          5432,
 				"MaintenanceDB": maintDB,
 				"Username":      dbUser,
 				"SSLMode":       "prefer",
+				"PassFile":      "pgpass",
 			},
 		},
 	}
@@ -203,6 +239,20 @@ func (m *Manager) writePGAdminFiles(inst models.OdooInstance) error {
 		return err
 	}
 	_ = os.Chown(pgpassPath, 5050, 5050)
+
+	// pgAdmin Server Mode resolves relative PassFile ("pgpass") inside /var/lib/pgadmin/storage/<email_with_@_as_underscore>/
+	if cfg.Email != "" {
+		sanitizedEmail := strings.ReplaceAll(strings.ToLower(strings.TrimSpace(cfg.Email)), "@", "_")
+		storageDir := filepath.Join(dataDir, "storage", sanitizedEmail)
+		if err := os.MkdirAll(storageDir, 0o700); err == nil {
+			_ = os.Chown(filepath.Join(dataDir, "storage"), 5050, 5050)
+			_ = os.Chown(storageDir, 5050, 5050)
+			storagePgpass := filepath.Join(storageDir, "pgpass")
+			if err := os.WriteFile(storagePgpass, []byte(pgpassLine), 0o600); err == nil {
+				_ = os.Chown(storagePgpass, 5050, 5050)
+			}
+		}
+	}
 	return nil
 }
 
@@ -216,7 +266,7 @@ func (m *Manager) deployContainer(ctx context.Context, inst models.OdooInstance,
 	if err := m.docker.EnsureNetwork(ctx, m.cfg.DockerNetwork); err != nil {
 		return err
 	}
-	if err := m.writePGAdminFiles(inst); err != nil {
+	if err := m.writePGAdminFiles(inst, cfg); err != nil {
 		return err
 	}
 
@@ -298,7 +348,7 @@ func (m *Manager) InstallWithLog(ctx context.Context, inst models.OdooInstance, 
 
 	cfg := models.PGAdminConfig{
 		Installed:        true,
-		ContainerName:    "runodoo-pgadmin-" + inst.Name,
+		ContainerName:    containerNameFor(inst),
 		ExposePort:       req.ExposePort,
 		HTTPPort:         port,
 		UseRootSubdomain: req.UseRootSubdomain,
@@ -311,7 +361,7 @@ func (m *Manager) InstallWithLog(ctx context.Context, inst models.OdooInstance, 
 		return PGAdminStatus{}, err
 	}
 
-	if err := m.savePGAdminConfig(inst.ID, cfg); err != nil {
+	if err := m.savePGAdminConfig(inst, cfg); err != nil {
 		return PGAdminStatus{}, err
 	}
 	_ = m.proxy.SyncAll(ctx)
@@ -321,7 +371,7 @@ func (m *Manager) InstallWithLog(ctx context.Context, inst models.OdooInstance, 
 }
 
 func (m *Manager) UpdateConfig(ctx context.Context, inst models.OdooInstance, req UpdateConfigRequest) (PGAdminStatus, error) {
-	cfg := inst.PGAdmin
+	cfg := m.getConfig(inst)
 	cfg.ContainerName = containerNameFor(inst)
 
 	needRecreate := false
@@ -352,7 +402,7 @@ func (m *Manager) UpdateConfig(ctx context.Context, inst models.OdooInstance, re
 		}
 	}
 
-	if err := m.savePGAdminConfig(inst.ID, cfg); err != nil {
+	if err := m.savePGAdminConfig(inst, cfg); err != nil {
 		return PGAdminStatus{}, err
 	}
 	if err := m.proxy.SyncAll(ctx); err != nil {
@@ -373,7 +423,7 @@ func (m *Manager) UpdateAccount(ctx context.Context, inst models.OdooInstance, e
 		return PGAdminStatus{}, fmt.Errorf("password must be at least 6 characters")
 	}
 
-	cfg := inst.PGAdmin
+	cfg := m.getConfig(inst)
 	cfg.ContainerName = containerNameFor(inst)
 	cfg.Email = email
 	cfg.Password = password
@@ -386,7 +436,7 @@ func (m *Manager) UpdateAccount(ctx context.Context, inst models.OdooInstance, e
 		}
 	}
 
-	if err := m.savePGAdminConfig(inst.ID, cfg); err != nil {
+	if err := m.savePGAdminConfig(inst, cfg); err != nil {
 		return PGAdminStatus{}, err
 	}
 	updated, _ := m.store.FindInstance(inst.ID)
@@ -406,11 +456,8 @@ func (m *Manager) IssueDomainSSL(ctx context.Context, inst models.OdooInstance, 
 		return PGAdminStatus{}, err
 	}
 
-	cfg := inst.PGAdmin
-	rootSub := ""
-	if st.Settings.RootDomain != "" {
-		rootSub = "pgadmin." + inst.Name + "." + proxy.NormalizeDomain(st.Settings.RootDomain)
-	}
+	cfg := m.getConfig(inst)
+	rootSub := rootSubdomainFor(inst, st.Settings.RootDomain)
 	if rootSub != "" && domain == rootSub {
 		cfg.RootSubdomainSSL = true
 		cfg.RootSubdomainForceHTTPS = true
@@ -433,7 +480,7 @@ func (m *Manager) IssueDomainSSL(ctx context.Context, inst models.OdooInstance, 
 		}
 	}
 
-	if err := m.savePGAdminConfig(inst.ID, cfg); err != nil {
+	if err := m.savePGAdminConfig(inst, cfg); err != nil {
 		return PGAdminStatus{}, err
 	}
 	if err := m.proxy.SyncAll(ctx); err != nil {
@@ -459,7 +506,7 @@ func (m *Manager) Control(ctx context.Context, inst models.OdooInstance, action 
 
 // Resync re-writes pgAdmin servers.json/pgpass, recreates the container with latest config/env, and syncs Nginx.
 func (m *Manager) Resync(ctx context.Context, inst models.OdooInstance) (PGAdminStatus, error) {
-	cfg := inst.PGAdmin
+	cfg := m.getConfig(inst)
 	if !cfg.Installed {
 		return PGAdminStatus{}, fmt.Errorf("pgAdmin is not installed for this instance")
 	}
@@ -479,7 +526,7 @@ func (m *Manager) Resync(ctx context.Context, inst models.OdooInstance) (PGAdmin
 	if err := m.deployContainer(ctx, inst, cfg, nil); err != nil {
 		return PGAdminStatus{}, err
 	}
-	if err := m.savePGAdminConfig(inst.ID, cfg); err != nil {
+	if err := m.savePGAdminConfig(inst, cfg); err != nil {
 		return PGAdminStatus{}, err
 	}
 	if err := m.proxy.SyncAll(ctx); err != nil {
@@ -498,7 +545,7 @@ func (m *Manager) Uninstall(ctx context.Context, inst models.OdooInstance, remov
 	}
 
 	cfg := models.PGAdminConfig{}
-	if err := m.savePGAdminConfig(inst.ID, cfg); err != nil {
+	if err := m.savePGAdminConfig(inst, cfg); err != nil {
 		return PGAdminStatus{}, err
 	}
 	_ = m.proxy.SyncAll(ctx)
@@ -506,10 +553,14 @@ func (m *Manager) Uninstall(ctx context.Context, inst models.OdooInstance, remov
 	return m.Status(ctx, updated), nil
 }
 
-func (m *Manager) savePGAdminConfig(instanceID string, cfg models.PGAdminConfig) error {
+func (m *Manager) savePGAdminConfig(inst models.OdooInstance, cfg models.PGAdminConfig) error {
 	return m.store.Update(func(s *models.State) error {
+		if isSharedMode(inst) {
+			s.SharedPGAdmin = cfg
+			return nil
+		}
 		for i := range s.Instances {
-			if s.Instances[i].ID == instanceID {
+			if s.Instances[i].ID == inst.ID {
 				s.Instances[i].PGAdmin = cfg
 				return nil
 			}

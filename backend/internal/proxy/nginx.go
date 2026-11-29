@@ -229,9 +229,40 @@ func (m *Manager) writeConfigsWithFlag() (bool, error) {
 		}
 	}
 
-	// 5. Per-instance pgAdmin vhosts
+	// 5. Shared pgAdmin vhost (for instances using Shared PostgreSQL)
+	if st.SharedPGAdmin.Installed {
+		var spDomains []models.DomainConfig
+		if st.SharedPGAdmin.UseRootSubdomain && st.Settings.RootDomain != "" {
+			spDomains = append(spDomains, models.DomainConfig{
+				Domain:     "pgadmin." + NormalizeDomain(st.Settings.RootDomain),
+				HasSSL:     st.SharedPGAdmin.RootSubdomainSSL,
+				ForceHTTPS: st.SharedPGAdmin.RootSubdomainForceHTTPS || st.SharedPGAdmin.RootSubdomainSSL,
+			})
+		}
+		spDomains = append(spDomains, st.SharedPGAdmin.Domains...)
+		pgadminContainer := st.SharedPGAdmin.ContainerName
+		if pgadminContainer == "" {
+			pgadminContainer = "runodoo-pgadmin-shared"
+		}
+		var sb strings.Builder
+		for _, d := range spDomains {
+			if strings.TrimSpace(d.Domain) == "" {
+				continue
+			}
+			hasAnyDomain = true
+			sb.WriteString(m.renderServiceVhost(pgadminContainer+":80", "pgadmin_shared_upstream", d))
+			sb.WriteString("\n")
+		}
+		if sb.Len() > 0 {
+			if err := os.WriteFile(filepath.Join(confDir, "runodoo-pgadmin-shared.conf"), []byte(sb.String()), 0o644); err != nil {
+				return false, err
+			}
+		}
+	}
+
+	// 6. Per-instance pgAdmin vhosts (dedicated PostgreSQL only)
 	for _, inst := range st.Instances {
-		if !inst.PGAdmin.Installed {
+		if inst.DBMode == models.DBModeShared || !inst.PGAdmin.Installed {
 			continue
 		}
 		var pDomains []models.DomainConfig

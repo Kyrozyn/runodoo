@@ -161,6 +161,7 @@ export interface PGAdminConfig {
 }
 
 export interface PGAdminStatus {
+  shared?: boolean
   config: PGAdminConfig
   containerStatus: string
   primaryUrl: string

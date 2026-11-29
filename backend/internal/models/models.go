@@ -288,6 +288,7 @@ type DiskBenchmark struct {
 type State struct {
 	Settings        PanelSettings        `json:"settings"`
 	SharedPostgres  SharedPostgresConfig `json:"sharedPostgres"`
+	SharedPGAdmin   PGAdminConfig        `json:"sharedPgadmin"`
 	DiskBenchmark   *DiskBenchmark       `json:"diskBenchmark,omitempty"`
 	Instances       []OdooInstance       `json:"instances"`
 	AddonRepos      []AddonRepo          `json:"addonRepos"`

@@ -259,9 +259,14 @@ export function DatabaseManagerTab({
 
   const installed = !!status?.config.installed
   const primaryHref = resolveServiceUrl(status?.primaryUrl || '')
+  const isShared = status?.shared ?? instance.dbMode === 'shared'
+  const rootSubdomainHost = settings?.rootDomain
+    ? isShared
+      ? `pgadmin.${settings.rootDomain}`
+      : `pgadmin.${instance.name}.${settings.rootDomain}`
+    : ''
 
   if (!installed) {
-    const subPreview = settings?.rootDomain ? `pgadmin.${instance.name}.${settings.rootDomain}` : ''
     return (
       <div className="rounded-xl border border-slate-200 bg-white p-6 space-y-5">
         <div className="flex items-start gap-3">
@@ -269,9 +274,20 @@ export function DatabaseManagerTab({
             <Database className="h-5 w-5" />
           </div>
           <div>
-            <h3 className="text-base font-bold text-slate-900">Deploy pgAdmin 4 for {instance.name}</h3>
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="text-base font-bold text-slate-900">
+                {isShared ? 'Deploy Shared pgAdmin 4' : `Deploy pgAdmin 4 for ${instance.name}`}
+              </h3>
+              {isShared && (
+                <span className="rounded-full bg-purple-100 px-2.5 py-0.5 text-[11px] font-semibold text-[#714B67]">
+                  Shared PostgreSQL
+                </span>
+              )}
+            </div>
             <p className="text-xs text-slate-500 mt-0.5">
-              Deploy instance <strong>pgAdmin 4</strong> khusus untuk app ini. Koneksi ke PostgreSQL ({instance.dbContainerName}) otomatis terkonfigurasi via <code>servers.json</code>.
+              {isShared
+                ? 'Instance ini memakai Shared PostgreSQL. Satu container pgAdmin akan dipakai bersama oleh semua instance Shared PostgreSQL (cukup deploy sekali).'
+                : `Deploy instance pgAdmin 4 khusus untuk app ini. Koneksi ke PostgreSQL (${instance.dbContainerName}) otomatis terkonfigurasi via servers.json.`}
             </p>
           </div>
         </div>
@@ -329,7 +345,7 @@ export function DatabaseManagerTab({
               )}
             </div>
 
-            {subPreview && (
+            {rootSubdomainHost && (
               <label className="flex items-center gap-2 text-xs font-medium text-slate-800 cursor-pointer">
                 <input
                   type="checkbox"
@@ -338,7 +354,7 @@ export function DatabaseManagerTab({
                   className="accent-[#714B67]"
                 />
                 <span>
-                  Enable Root Subdomain: <code className="rounded bg-white px-1.5 py-0.5 border border-slate-200">{subPreview}</code>
+                  Enable Root Subdomain: <code className="rounded bg-white px-1.5 py-0.5 border border-slate-200">{rootSubdomainHost}</code>
                 </span>
               </label>
             )}
@@ -389,9 +405,14 @@ export function DatabaseManagerTab({
               <Database className="h-5 w-5" />
             </div>
             <div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <h3 className="text-sm font-bold text-slate-900">pgAdmin 4 ({status.config.containerName})</h3>
                 <StatusBadge status={status.containerStatus} />
+                {isShared && (
+                  <span className="rounded-full bg-purple-100 px-2 py-0.5 text-[10px] font-semibold text-[#714B67]">
+                    Shared PostgreSQL
+                  </span>
+                )}
               </div>
               <p className="text-xs text-slate-500">
                 Pre-configured PostgreSQL: <code>{status.dbHost}:5432</code> (user: <code>{status.dbUser}</code>)
@@ -562,7 +583,7 @@ export function DatabaseManagerTab({
               />
             </div>
 
-            {settings?.rootDomain && (
+            {rootSubdomainHost && (
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3">
                 <label className="inline-flex items-center gap-2 font-medium text-slate-800 cursor-pointer">
                   <input
@@ -572,7 +593,7 @@ export function DatabaseManagerTab({
                     className="accent-[#714B67]"
                   />
                   <span>
-                    <code>pgadmin.{instance.name}.{settings.rootDomain}</code>
+                    <code>{rootSubdomainHost}</code>
                   </span>
                 </label>
                 {status.config.useRootSubdomain && (
@@ -584,7 +605,7 @@ export function DatabaseManagerTab({
                     <button
                       type="button"
                       disabled={busy !== null}
-                      onClick={() => handleIssueSSL(`pgadmin.${instance.name}.${settings.rootDomain}`)}
+                      onClick={() => handleIssueSSL(rootSubdomainHost)}
                       className="rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
                     >
                       Enable SSL
