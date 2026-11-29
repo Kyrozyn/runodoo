@@ -720,12 +720,7 @@ func (m *Manager) restoreBackupWithProgress(ctx context.Context, inst models.Odo
 			"pg_restore", "-l", pgContainerTempPath,
 		}, pgEnv)
 		if tocErr == nil && tocCode == 0 {
-			for _, l := range strings.Split(tocOut, "\n") {
-				trimmed := strings.TrimSpace(l)
-				if trimmed != "" && !strings.HasPrefix(trimmed, ";") {
-					totalItems++
-				}
-			}
+			totalItems = countTOCItems(tocOut)
 		}
 
 		convertWithNewerPG := func() error {
@@ -736,27 +731,126 @@ func (m *Manager) restoreBackupWithProgress(ctx context.Context, inst models.Odo
 					return fmt.Errorf("failed pulling %s: %w", compatImage, err)
 				}
 			}
+
+			// Count TOC items using compatImage so conversion progress % and ETA can be calculated
+			var compatTotalItems int64
+			tocLogs, tocExit, _ := m.docker.RunOneShot(ctx, docker.CreateContainerSpec{
+				Name:  "runodoo-pgtoc-" + randomID(),
+				Image: compatImage,
+				Binds: []string{pgHostTempDir + ":/work"},
+				Cmd:   []string{"pg_restore", "-l", "/work/" + tmpFileName},
+			})
+			if tocExit == 0 && tocLogs != "" {
+				compatTotalItems = countTOCItems(tocLogs)
+			}
+
 			convertedSQLName := "runodoo_converted_" + randomID() + ".sql"
 			convertedHostSQLPath := filepath.Join(pgHostTempDir, convertedSQLName)
 			defer os.Remove(convertedHostSQLPath)
 
 			setStep("Converting newer dump format to SQL using " + compatImage + "...")
-			logs, exitCode, err := m.docker.RunOneShot(ctx, docker.CreateContainerSpec{
-				Name:  "runodoo-pgrestore-" + randomID(),
-				Image: compatImage,
-				Binds: []string{pgHostTempDir + ":/work"},
-				Cmd:   []string{"pg_restore", "--no-owner", "--no-privileges", "-f", "/work/" + convertedSQLName, "/work/" + tmpFileName},
+			cid, err := m.docker.CreateContainer(ctx, docker.CreateContainerSpec{
+				Name:          "runodoo-pgrestore-" + randomID(),
+				Image:         compatImage,
+				RestartPolicy: "no",
+				Binds:         []string{pgHostTempDir + ":/work"},
+				Cmd:           []string{"pg_restore", "-v", "--no-owner", "--no-privileges", "-f", "/work/" + convertedSQLName, "/work/" + tmpFileName},
 			})
-			if logs != "" {
-				for _, l := range strings.Split(logs, "\n") {
-					addLog(l)
+			if err != nil {
+				return fmt.Errorf("compat pg_restore create failed: %w", err)
+			}
+			defer func() {
+				_ = m.docker.RemoveContainer(context.Background(), cid, true)
+			}()
+
+			if err := m.docker.StartContainer(ctx, cid); err != nil {
+				return fmt.Errorf("compat pg_restore start failed: %w", err)
+			}
+
+			type waitResult struct {
+				code int
+				err  error
+			}
+			waitCh := make(chan waitResult, 1)
+			go func() {
+				// Poll container until it exits (RunOneShot pattern via InspectContainer)
+				for {
+					select {
+					case <-ctx.Done():
+						waitCh <- waitResult{code: -1, err: ctx.Err()}
+						return
+					case <-time.After(500 * time.Millisecond):
+						insp, iErr := m.docker.InspectContainer(ctx, cid)
+						if iErr != nil {
+							waitCh <- waitResult{code: -1, err: iErr}
+							return
+						}
+						if !insp.State.Running {
+							waitCh <- waitResult{code: insp.State.ExitCode, err: nil}
+							return
+						}
+					}
+				}
+			}()
+
+			convStarted := time.Now()
+			seenLogLines := 0
+			var doneItems int64
+			ticker := time.NewTicker(1 * time.Second)
+			defer ticker.Stop()
+
+			pollConversionProgress := func() {
+				logs, lErr := m.docker.ContainerLogs(ctx, cid, 500000)
+				if lErr == nil && logs != "" {
+					lines := strings.Split(logs, "\n")
+					if len(lines) > seenLogLines {
+						for _, l := range lines[seenLogLines:] {
+							addLog(l)
+							if isPGRestoreProgressLine(l) {
+								doneItems++
+							}
+						}
+						seenLogLines = len(lines)
+					}
+				}
+				elapsed := time.Since(convStarted).Seconds()
+				var pct, speed float64
+				var processedBytes, eta int64
+				if compatTotalItems > 0 {
+					ratio := float64(doneItems) / float64(compatTotalItems)
+					if ratio > 0.99 {
+						ratio = 0.99
+					}
+					pct = ratio * 100
+					processedBytes = int64(float64(totalBytes) * ratio)
+				}
+				if elapsed > 0.2 && processedBytes > 0 {
+					speed = float64(processedBytes) / elapsed
+					if totalBytes > processedBytes {
+						eta = int64(float64(totalBytes-processedBytes) / speed)
+					}
+				}
+				emit("Converting dump to SQL ("+compatImage+")...", totalBytes, processedBytes, pct, speed, eta)
+			}
+
+			var wr waitResult
+		convLoop:
+			for {
+				select {
+				case wr = <-waitCh:
+					pollConversionProgress()
+					break convLoop
+				case <-ticker.C:
+					pollConversionProgress()
 				}
 			}
-			if err != nil {
-				return fmt.Errorf("compat pg_restore failed: %w", err)
+
+			if wr.err != nil {
+				return fmt.Errorf("compat pg_restore failed: %w", wr.err)
 			}
-			if exitCode != 0 {
-				return fmt.Errorf("compat pg_restore failed (exit %d): %s", exitCode, strings.TrimSpace(logs))
+			if wr.code != 0 {
+				finalLogs, _ := m.docker.ContainerLogs(ctx, cid, 200)
+				return fmt.Errorf("compat pg_restore failed (exit %d): %s", wr.code, strings.TrimSpace(finalLogs))
 			}
 			return runSQLStdin(convertedHostSQLPath)
 		}
@@ -804,10 +898,7 @@ func (m *Manager) restoreBackupWithProgress(ctx context.Context, inst models.Odo
 			lw := &lineLogWriter{
 				onLine: func(line string) {
 					addLog(line)
-					if strings.Contains(line, "processing item") ||
-						strings.Contains(line, "creating ") ||
-						strings.Contains(line, "processing data for table") ||
-						strings.Contains(line, "executing ") {
+					if isPGRestoreProgressLine(line) {
 						processedItems.Add(1)
 					}
 				},
@@ -870,6 +961,24 @@ END$$;`, inst.DBUser, inst.DBUser)
 		}
 	}
 	return nil
+}
+
+func countTOCItems(tocOut string) int64 {
+	var total int64
+	for _, l := range strings.Split(tocOut, "\n") {
+		trimmed := strings.TrimSpace(l)
+		if trimmed != "" && !strings.HasPrefix(trimmed, ";") {
+			total++
+		}
+	}
+	return total
+}
+
+func isPGRestoreProgressLine(line string) bool {
+	return strings.Contains(line, "processing item") ||
+		strings.Contains(line, "creating ") ||
+		strings.Contains(line, "processing data for table") ||
+		strings.Contains(line, "executing ")
 }
 
 func detectPGDumpVersion(path string) string {
