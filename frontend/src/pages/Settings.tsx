@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { Copy, Globe, KeyRound, Loader2, Lock, Network, RefreshCw, ShieldAlert, ShieldCheck } from 'lucide-react'
+import { Copy, ExternalLink, Globe, Info, KeyRound, Loader2, Lock, Network, RefreshCw, ShieldAlert, ShieldCheck } from 'lucide-react'
 import { api, clearToken, setToken } from '../api/client'
 import type { PanelSettings } from '../types'
 
@@ -12,7 +12,7 @@ function computePanelDomain(root: string, sub: string): string {
 }
 
 export function Settings({ notify }: { notify: (msg: string, type?: 'success' | 'error') => void }) {
-  const [tab, setTab] = useState<'domain' | 'security'>('domain')
+  const [tab, setTab] = useState<'domain' | 'security' | 'about'>('domain')
   const [settings, setSettings] = useState<PanelSettings | null>(null)
   const [rootDomain, setRootDomain] = useState('')
   const [panelSubdomain, setPanelSubdomain] = useState('panel')
@@ -269,7 +269,7 @@ export function Settings({ notify }: { notify: (msg: string, type?: 'success' | 
         <p className="text-sm text-slate-500">Configure RunOdoo Root Domain, HTTPS (Certbot), Panel Port, and Security</p>
       </div>
 
-      {/* 2 Tabs: Domain & Network | Security & 2FA */}
+      {/* 3 Tabs: Domain & Network | Security & 2FA | About */}
       <div className="flex gap-1 border-b border-slate-200">
         <button
           type="button"
@@ -294,6 +294,18 @@ export function Settings({ notify }: { notify: (msg: string, type?: 'success' | 
         >
           <ShieldCheck className="h-4 w-4" />
           Security &amp; 2FA
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab('about')}
+          className={`inline-flex items-center gap-1.5 border-b-2 px-4 py-2.5 text-sm font-medium transition cursor-pointer ${
+            tab === 'about'
+              ? 'border-[#714B67] text-[#714B67]'
+              : 'border-transparent text-slate-500 hover:text-slate-800'
+          }`}
+        >
+          <Info className="h-4 w-4" />
+          About
         </button>
       </div>
 
@@ -704,6 +716,102 @@ export function Settings({ notify }: { notify: (msg: string, type?: 'success' | 
           </button>
         )}
       </div>
+        </div>
+      )}
+
+      {tab === 'about' && (
+        <div className="space-y-6">
+          <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs space-y-5">
+            <div className="flex flex-wrap items-start justify-between gap-4">
+              <div className="space-y-1.5">
+                <div className="inline-flex items-center gap-2">
+                  <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-[#714B67] text-sm font-bold text-white">
+                    R
+                  </span>
+                  <h2 className="text-lg font-bold text-slate-900">RunOdoo Control Panel</h2>
+                </div>
+                <p className="max-w-2xl text-sm text-slate-600">
+                  Self-hosted Odoo Docker orchestration &amp; management panel for deploying, scaling, backing up, and
+                  monitoring multi-version Odoo instances and PostgreSQL databases from a unified web interface.
+                </p>
+              </div>
+              <a
+                href="https://github.com/Kyrozyn/runodoo"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800 transition"
+              >
+                <ExternalLink className="h-4 w-4" />
+                GitHub Repository
+              </a>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 text-xs">
+              <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3.5 space-y-1">
+                <div className="font-semibold text-slate-900">Multi-Version Odoo</div>
+                <p className="text-slate-600">
+                  Deploy and manage Odoo 13–19 containers with isolated configs, custom Python packages, and web terminal.
+                </p>
+              </div>
+              <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3.5 space-y-1">
+                <div className="font-semibold text-slate-900">PostgreSQL &amp; Backup / Restore</div>
+                <p className="text-slate-600">
+                  Shared or dedicated PostgreSQL, scheduled cron backups, and async restore from <code>.zip</code>,{' '}
+                  <code>.sql</code>, or <code>.dump</code> files.
+                </p>
+              </div>
+              <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3.5 space-y-1">
+                <div className="font-semibold text-slate-900">Custom Addons &amp; Git Sync</div>
+                <p className="text-slate-600">
+                  Clone Git repositories or upload ZIP addons, attach to instances, auto-update apps list, and upgrade modules.
+                </p>
+              </div>
+              <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3.5 space-y-1">
+                <div className="font-semibold text-slate-900">Domains, Nginx &amp; SSL</div>
+                <p className="text-slate-600">
+                  Automatic Nginx reverse proxy routing and Let&apos;s Encrypt Certbot SSL provisioning for panel &amp; apps.
+                </p>
+              </div>
+              <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3.5 space-y-1">
+                <div className="font-semibold text-slate-900">Resource Limits &amp; Benchmark</div>
+                <p className="text-slate-600">
+                  Live CPU, RAM, and Disk IOPS / MB/s throttling with host disk benchmarking and percentage presets.
+                </p>
+              </div>
+              <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3.5 space-y-1">
+                <div className="font-semibold text-slate-900">Monitoring &amp; Security</div>
+                <p className="text-slate-600">
+                  Prometheus, Grafana &amp; Loki log analytics integration, plus TOTP 2FA and login rate limiting.
+                </p>
+              </div>
+            </div>
+
+            <div className="border-t border-slate-200 pt-4 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-600">
+              <div>
+                Tech Stack: <span className="font-medium text-slate-800">Go</span> +{' '}
+                <span className="font-medium text-slate-800">React / TypeScript / Tailwind CSS</span> +{' '}
+                <span className="font-medium text-slate-800">Docker Engine API</span>
+              </div>
+              <div className="flex flex-wrap items-center gap-4">
+                <a
+                  href="https://github.com/Kyrozyn/runodoo"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 font-medium text-[#714B67] hover:underline"
+                >
+                  github.com/Kyrozyn/runodoo <ExternalLink className="h-3 w-3" />
+                </a>
+                <a
+                  href="https://github.com/Kyrozyn/runodoo/issues"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 font-medium text-slate-600 hover:text-slate-900 hover:underline"
+                >
+                  Report Issue <ExternalLink className="h-3 w-3" />
+                </a>
+              </div>
+            </div>
+          </div>
         </div>
       )}
     </div>
