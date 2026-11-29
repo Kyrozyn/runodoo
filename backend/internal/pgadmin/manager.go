@@ -185,7 +185,6 @@ func (m *Manager) writePGAdminFiles(inst models.OdooInstance) error {
 				"MaintenanceDB": maintDB,
 				"Username":      dbUser,
 				"SSLMode":       "prefer",
-				"PassFile":      "/pgadmin4/pgpass",
 			},
 		},
 	}
@@ -198,7 +197,7 @@ func (m *Manager) writePGAdminFiles(inst models.OdooInstance) error {
 		return err
 	}
 
-	pgpassLine := fmt.Sprintf("%s:5432:*:%s:%s\n", dbHost, dbUser, dbPass)
+	pgpassLine := fmt.Sprintf("*:5432:*:%s:%s\n", dbUser, dbPass)
 	pgpassPath := filepath.Join(baseDir, "pgpass")
 	if err := os.WriteFile(pgpassPath, []byte(pgpassLine), 0o600); err != nil {
 		return err
@@ -253,6 +252,7 @@ func (m *Manager) deployContainer(ctx context.Context, inst models.OdooInstance,
 			"PGADMIN_DEFAULT_EMAIL=" + cfg.Email,
 			"PGADMIN_DEFAULT_PASSWORD=" + cfg.Password,
 			"PGADMIN_SERVER_JSON_FILE=/pgadmin4/servers.json",
+			"PGPASSFILE=/pgadmin4/pgpass",
 			"PGADMIN_CONFIG_ENHANCED_COOKIE_PROTECTION=False",
 			"PGADMIN_CONFIG_WTF_CSRF_CHECK_DEFAULT=False",
 		},
