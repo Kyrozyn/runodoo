@@ -33,6 +33,7 @@ import { formatEta } from './BackupJobDetail'
 import { CreateDatabaseModal } from '../components/CreateDatabaseModal'
 import { ContainerTerminal } from '../components/ContainerTerminal'
 import { MonitoringTab } from '../components/MonitoringTab'
+import { DatabaseManagerTab } from '../components/DatabaseManagerTab'
 import { ContainerLimitsCard } from '../components/ContainerLimitsCard'
 
 type Tab = 'overview' | 'domains' | 'databases' | 'addons' | 'python' | 'config' | 'limits' | 'monitoring' | 'logs' | 'terminal'
@@ -52,6 +53,7 @@ export function InstanceDetail({
   const [settings, setSettings] = useState<PanelSettings | null>(null)
   const [stats, setStats] = useState<ContainerStats | null>(null)
   const [tab, setTab] = useState<Tab>('overview')
+  const [dbSubTab, setDbSubTab] = useState<'list' | 'manager'>('list')
   const [dbs, setDbs] = useState<DatabaseInfo[]>([])
   const [allAddons, setAllAddons] = useState<AddonRepo[]>([])
   const [logs, setLogs] = useState('')
@@ -234,6 +236,7 @@ export function InstanceDetail({
     if (tab === 'domains') {
       api.getSettings().then(setSettings).catch(() => {})
     } else if (tab === 'databases') {
+      api.getSettings().then(setSettings).catch(() => {})
       api.listInstanceDatabases(inst.id).then(setDbs).catch(() => setDbs([]))
       loadRestoreJobs(inst.id)
     } else if (tab === 'addons') {
@@ -1152,6 +1155,37 @@ export function InstanceDetail({
 
       {tab === 'databases' && (
         <div className="space-y-4">
+        <div className="flex gap-1 border-b border-slate-200">
+          <button
+            type="button"
+            onClick={() => setDbSubTab('list')}
+            className={`inline-flex items-center gap-1.5 border-b-2 px-4 py-2 text-xs font-semibold transition cursor-pointer ${
+              dbSubTab === 'list'
+                ? 'border-[#714B67] text-[#714B67]'
+                : 'border-transparent text-slate-500 hover:text-slate-800'
+            }`}
+          >
+            <Database className="h-3.5 w-3.5" />
+            Databases
+          </button>
+          <button
+            type="button"
+            onClick={() => setDbSubTab('manager')}
+            className={`inline-flex items-center gap-1.5 border-b-2 px-4 py-2 text-xs font-semibold transition cursor-pointer ${
+              dbSubTab === 'manager'
+                ? 'border-[#714B67] text-[#714B67]'
+                : 'border-transparent text-slate-500 hover:text-slate-800'
+            }`}
+          >
+            <ExternalLink className="h-3.5 w-3.5" />
+            Manager Database (pgAdmin)
+          </button>
+        </div>
+
+        {dbSubTab === 'manager' ? (
+          <DatabaseManagerTab instance={inst} settings={settings} notify={notify} />
+        ) : (
+        <>
         <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
@@ -1385,6 +1419,8 @@ export function InstanceDetail({
             )}
           </div>
         </div>
+        </>
+        )}
         </div>
       )}
 

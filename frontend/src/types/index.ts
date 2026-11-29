@@ -147,6 +147,28 @@ export interface MonitoringConfig {
   allowAnonymous: boolean
 }
 
+export interface PGAdminConfig {
+  installed: boolean
+  containerName: string
+  exposePort: boolean
+  httpPort: number
+  useRootSubdomain: boolean
+  rootSubdomainSsl: boolean
+  rootSubdomainForceHttps: boolean
+  domains: DomainConfig[]
+  email: string
+  password: string
+}
+
+export interface PGAdminStatus {
+  config: PGAdminConfig
+  containerStatus: string
+  primaryUrl: string
+  rootSubdomainUrl: string
+  dbHost: string
+  dbUser: string
+}
+
 export interface ScrapeTarget {
   job: string
   instance: string

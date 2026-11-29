@@ -1,0 +1,493 @@
+package pgadmin
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+
+	"github.com/runodoo/runodoo/internal/config"
+	"github.com/runodoo/runodoo/internal/database"
+	"github.com/runodoo/runodoo/internal/docker"
+	"github.com/runodoo/runodoo/internal/models"
+	"github.com/runodoo/runodoo/internal/proxy"
+	"github.com/runodoo/runodoo/internal/store"
+)
+
+const PGAdminImage = "dpage/pgadmin4:latest"
+
+type Manager struct {
+	cfg    *config.Config
+	store  *store.Store
+	docker *docker.Client
+	db     *database.Manager
+	proxy  *proxy.Manager
+}
+
+func NewManager(cfg *config.Config, st *store.Store, dc *docker.Client, db *database.Manager, px *proxy.Manager) *Manager {
+	return &Manager{cfg: cfg, store: st, docker: dc, db: db, proxy: px}
+}
+
+type PGAdminStatus struct {
+	Config           models.PGAdminConfig `json:"config"`
+	ContainerStatus  string               `json:"containerStatus"`
+	PrimaryURL       string               `json:"primaryUrl"`
+	RootSubdomainURL string               `json:"rootSubdomainUrl"`
+	DBHost           string               `json:"dbHost"`
+	DBUser           string               `json:"dbUser"`
+}
+
+type InstallRequest struct {
+	ExposePort       bool                  `json:"exposePort"`
+	HTTPPort         int                   `json:"httpPort"`
+	UseRootSubdomain bool                  `json:"useRootSubdomain"`
+	Domains          []models.DomainConfig `json:"domains"`
+	Email            string                `json:"email"`
+	Password         string                `json:"password"`
+}
+
+type UpdateConfigRequest struct {
+	ExposePort              *bool                  `json:"exposePort,omitempty"`
+	HTTPPort                *int                   `json:"httpPort,omitempty"`
+	UseRootSubdomain        *bool                  `json:"useRootSubdomain,omitempty"`
+	RootSubdomainSSL        *bool                  `json:"rootSubdomainSsl,omitempty"`
+	RootSubdomainForceHTTPS *bool                  `json:"rootSubdomainForceHttps,omitempty"`
+	Domains                 *[]models.DomainConfig `json:"domains,omitempty"`
+}
+
+func containerNameFor(inst models.OdooInstance) string {
+	if inst.PGAdmin.ContainerName != "" {
+		return inst.PGAdmin.ContainerName
+	}
+	return "runodoo-pgadmin-" + inst.Name
+}
+
+func (m *Manager) instPGAdminDir(inst models.OdooInstance) string {
+	return filepath.Join(m.cfg.InstancesDir(), inst.Name, "pgadmin")
+}
+
+func (m *Manager) hostInstPGAdminDir(inst models.OdooInstance) string {
+	return filepath.Join(m.cfg.HostInstancesDir(), inst.Name, "pgadmin")
+}
+
+func (m *Manager) nextPGAdminPort() int {
+	st := m.store.Get()
+	used := map[int]bool{}
+	for _, i := range st.Instances {
+		used[i.HTTPPort] = true
+		used[i.LongpollingPort] = true
+		if i.Monitoring.HTTPPort > 0 {
+			used[i.Monitoring.HTTPPort] = true
+		}
+		if i.PGAdmin.HTTPPort > 0 {
+			used[i.PGAdmin.HTTPPort] = true
+		}
+	}
+	port := 5050
+	for used[port] {
+		port++
+	}
+	return port
+}
+
+func (m *Manager) dbCredsForPGAdmin(inst models.OdooInstance) (host, user, pass, maintDB string) {
+	host = inst.DBContainerName
+	if host == "" {
+		host = inst.DBHost
+	}
+	if inst.DBMode == models.DBModeShared {
+		user = inst.DBUser
+		pass = inst.DBPassword
+		maintDB = inst.DefaultDBName
+		if maintDB == "" {
+			maintDB = "postgres"
+		}
+		return host, user, pass, maintDB
+	}
+	user, pass = m.db.AdminCredsForInstance(inst)
+	return host, user, pass, "postgres"
+}
+
+func (m *Manager) Status(ctx context.Context, inst models.OdooInstance) PGAdminStatus {
+	st := m.store.Get()
+	cfg := inst.PGAdmin
+	cfg.ContainerName = containerNameFor(inst)
+	if cfg.Domains == nil {
+		cfg.Domains = []models.DomainConfig{}
+	}
+	if cfg.HTTPPort == 0 {
+		cfg.HTTPPort = m.nextPGAdminPort()
+	}
+	if cfg.Email == "" {
+		cfg.Email = "admin@runodoo.local"
+	}
+
+	cStatus := "not_found"
+	if insp, err := m.docker.InspectContainer(ctx, cfg.ContainerName); err == nil {
+		cStatus = insp.State.Status
+	}
+
+	dbHost, dbUser, _, _ := m.dbCredsForPGAdmin(inst)
+	res := PGAdminStatus{
+		Config:          cfg,
+		ContainerStatus: cStatus,
+		DBHost:          dbHost,
+		DBUser:          dbUser,
+	}
+
+	if cfg.UseRootSubdomain && st.Settings.RootDomain != "" {
+		scheme := "http"
+		if cfg.RootSubdomainSSL {
+			scheme = "https"
+		}
+		sub := "pgadmin." + inst.Name + "." + proxy.NormalizeDomain(st.Settings.RootDomain)
+		res.RootSubdomainURL = fmt.Sprintf("%s://%s", scheme, sub)
+		res.PrimaryURL = res.RootSubdomainURL
+	}
+	for _, d := range cfg.Domains {
+		if norm := proxy.NormalizeDomain(d.Domain); norm != "" {
+			scheme := "http"
+			if d.HasSSL {
+				scheme = "https"
+			}
+			res.PrimaryURL = fmt.Sprintf("%s://%s", scheme, norm)
+			break
+		}
+	}
+	if res.PrimaryURL == "" && cfg.ExposePort && cfg.HTTPPort > 0 {
+		res.PrimaryURL = fmt.Sprintf(":%d", cfg.HTTPPort)
+	}
+	return res
+}
+
+func (m *Manager) writePGAdminFiles(inst models.OdooInstance) error {
+	baseDir := m.instPGAdminDir(inst)
+	dataDir := filepath.Join(baseDir, "data")
+	if err := os.MkdirAll(dataDir, 0o777); err != nil {
+		return err
+	}
+	_ = os.Chown(dataDir, 5050, 5050)
+
+	dbHost, dbUser, dbPass, maintDB := m.dbCredsForPGAdmin(inst)
+
+	serversDoc := map[string]any{
+		"Servers": map[string]any{
+			"1": map[string]any{
+				"Name":          inst.Name + " PostgreSQL",
+				"Group":         "Servers",
+				"Host":          dbHost,
+				"Port":          5432,
+				"MaintenanceDB": maintDB,
+				"Username":      dbUser,
+				"SSLMode":       "prefer",
+				"PassFile":      "/pgadmin4/pgpass",
+			},
+		},
+	}
+	serversBytes, err := json.MarshalIndent(serversDoc, "", "  ")
+	if err != nil {
+		return err
+	}
+	serversPath := filepath.Join(baseDir, "servers.json")
+	if err := os.WriteFile(serversPath, serversBytes, 0o644); err != nil {
+		return err
+	}
+
+	pgpassLine := fmt.Sprintf("%s:5432:*:%s:%s\n", dbHost, dbUser, dbPass)
+	pgpassPath := filepath.Join(baseDir, "pgpass")
+	if err := os.WriteFile(pgpassPath, []byte(pgpassLine), 0o600); err != nil {
+		return err
+	}
+	_ = os.Chown(pgpassPath, 5050, 5050)
+	return nil
+}
+
+func (m *Manager) deployContainer(ctx context.Context, inst models.OdooInstance, cfg models.PGAdminConfig, onLog func(string)) error {
+	logf := func(format string, args ...any) {
+		if onLog != nil {
+			onLog(fmt.Sprintf(format+"\n", args...))
+		}
+	}
+
+	if err := m.docker.EnsureNetwork(ctx, m.cfg.DockerNetwork); err != nil {
+		return err
+	}
+	if err := m.writePGAdminFiles(inst); err != nil {
+		return err
+	}
+
+	if !m.docker.ImageExists(ctx, PGAdminImage) {
+		logf("Pulling %s...", PGAdminImage)
+		if err := m.docker.PullImageWithProgress(ctx, PGAdminImage, func(line string) {
+			if onLog != nil {
+				onLog(line + "\n")
+			}
+		}); err != nil {
+			return err
+		}
+	}
+
+	cName := cfg.ContainerName
+	logf("Deploying container %s...", cName)
+	_ = m.docker.StopContainer(ctx, cName, 10)
+	_ = m.docker.RemoveContainer(ctx, cName, true)
+
+	hostDir := m.hostInstPGAdminDir(inst)
+	ports := map[string]string{}
+	if cfg.ExposePort && cfg.HTTPPort > 0 {
+		ports["80/tcp"] = strconv.Itoa(cfg.HTTPPort)
+	}
+
+	spec := docker.CreateContainerSpec{
+		Name:          cName,
+		Image:         PGAdminImage,
+		Network:       m.cfg.DockerNetwork,
+		RestartPolicy: "unless-stopped",
+		PortMappings:  ports,
+		Env: []string{
+			"PGADMIN_DEFAULT_EMAIL=" + cfg.Email,
+			"PGADMIN_DEFAULT_PASSWORD=" + cfg.Password,
+			"PGADMIN_SERVER_JSON_FILE=/pgadmin4/servers.json",
+			"PGADMIN_CONFIG_ENHANCED_COOKIE_PROTECTION=False",
+			"PGADMIN_CONFIG_WTF_CSRF_CHECK_DEFAULT=False",
+		},
+		Binds: []string{
+			filepath.Join(hostDir, "data") + ":/var/lib/pgadmin",
+			filepath.Join(hostDir, "servers.json") + ":/pgadmin4/servers.json:ro",
+			filepath.Join(hostDir, "pgpass") + ":/pgadmin4/pgpass:ro",
+		},
+		Labels: map[string]string{
+			"runodoo.managed":  "true",
+			"runodoo.role":     "pgadmin",
+			"runodoo.instance": inst.Name,
+		},
+	}
+
+	id, err := m.docker.CreateContainer(ctx, spec)
+	if err != nil {
+		return err
+	}
+	if err := m.docker.StartContainer(ctx, id); err != nil {
+		return err
+	}
+	logf("pgAdmin container started (%s).", cName)
+	return nil
+}
+
+func (m *Manager) InstallWithLog(ctx context.Context, inst models.OdooInstance, req InstallRequest, onLog func(string)) (PGAdminStatus, error) {
+	email := strings.TrimSpace(req.Email)
+	if email == "" {
+		email = "admin@runodoo.local"
+	}
+	if !strings.Contains(email, "@") {
+		return PGAdminStatus{}, fmt.Errorf("valid email address is required for pgAdmin login")
+	}
+	password := strings.TrimSpace(req.Password)
+	if password == "" {
+		password = randomPassword()
+	}
+	port := req.HTTPPort
+	if port <= 0 {
+		port = m.nextPGAdminPort()
+	}
+
+	cfg := models.PGAdminConfig{
+		Installed:        true,
+		ContainerName:    "runodoo-pgadmin-" + inst.Name,
+		ExposePort:       req.ExposePort,
+		HTTPPort:         port,
+		UseRootSubdomain: req.UseRootSubdomain,
+		Domains:          req.Domains,
+		Email:            email,
+		Password:         password,
+	}
+
+	if err := m.deployContainer(ctx, inst, cfg, onLog); err != nil {
+		return PGAdminStatus{}, err
+	}
+
+	if err := m.savePGAdminConfig(inst.ID, cfg); err != nil {
+		return PGAdminStatus{}, err
+	}
+	_ = m.proxy.SyncAll(ctx)
+
+	updated, _ := m.store.FindInstance(inst.ID)
+	return m.Status(ctx, updated), nil
+}
+
+func (m *Manager) UpdateConfig(ctx context.Context, inst models.OdooInstance, req UpdateConfigRequest) (PGAdminStatus, error) {
+	cfg := inst.PGAdmin
+	cfg.ContainerName = containerNameFor(inst)
+
+	needRecreate := false
+	if req.ExposePort != nil && *req.ExposePort != cfg.ExposePort {
+		cfg.ExposePort = *req.ExposePort
+		needRecreate = true
+	}
+	if req.HTTPPort != nil && *req.HTTPPort > 0 && *req.HTTPPort != cfg.HTTPPort {
+		cfg.HTTPPort = *req.HTTPPort
+		needRecreate = true
+	}
+	if req.UseRootSubdomain != nil {
+		cfg.UseRootSubdomain = *req.UseRootSubdomain
+	}
+	if req.RootSubdomainSSL != nil {
+		cfg.RootSubdomainSSL = *req.RootSubdomainSSL
+	}
+	if req.RootSubdomainForceHTTPS != nil {
+		cfg.RootSubdomainForceHTTPS = *req.RootSubdomainForceHTTPS
+	}
+	if req.Domains != nil {
+		cfg.Domains = *req.Domains
+	}
+
+	if cfg.Installed && needRecreate {
+		if err := m.deployContainer(ctx, inst, cfg, nil); err != nil {
+			return PGAdminStatus{}, err
+		}
+	}
+
+	if err := m.savePGAdminConfig(inst.ID, cfg); err != nil {
+		return PGAdminStatus{}, err
+	}
+	if err := m.proxy.SyncAll(ctx); err != nil {
+		return PGAdminStatus{}, err
+	}
+
+	updated, _ := m.store.FindInstance(inst.ID)
+	return m.Status(ctx, updated), nil
+}
+
+func (m *Manager) UpdateAccount(ctx context.Context, inst models.OdooInstance, email, password string) (PGAdminStatus, error) {
+	email = strings.TrimSpace(email)
+	password = strings.TrimSpace(password)
+	if email == "" || !strings.Contains(email, "@") {
+		return PGAdminStatus{}, fmt.Errorf("valid email address is required")
+	}
+	if len(password) < 6 {
+		return PGAdminStatus{}, fmt.Errorf("password must be at least 6 characters")
+	}
+
+	cfg := inst.PGAdmin
+	cfg.ContainerName = containerNameFor(inst)
+	cfg.Email = email
+	cfg.Password = password
+
+	if cfg.Installed {
+		// Remove old pgadmin4.db so new PGADMIN_DEFAULT_EMAIL/PASSWORD take effect cleanly
+		_ = os.Remove(filepath.Join(m.instPGAdminDir(inst), "data", "pgadmin4.db"))
+		if err := m.deployContainer(ctx, inst, cfg, nil); err != nil {
+			return PGAdminStatus{}, err
+		}
+	}
+
+	if err := m.savePGAdminConfig(inst.ID, cfg); err != nil {
+		return PGAdminStatus{}, err
+	}
+	updated, _ := m.store.FindInstance(inst.ID)
+	return m.Status(ctx, updated), nil
+}
+
+func (m *Manager) IssueDomainSSL(ctx context.Context, inst models.OdooInstance, domain string) (PGAdminStatus, error) {
+	domain = proxy.NormalizeDomain(domain)
+	if domain == "" {
+		return PGAdminStatus{}, fmt.Errorf("domain is required")
+	}
+	st := m.store.Get()
+	if st.Settings.LetsEncryptEmail == "" {
+		return PGAdminStatus{}, fmt.Errorf("set Let's Encrypt Email in Settings first")
+	}
+	if _, err := m.proxy.IssueSSL(ctx, domain, st.Settings.LetsEncryptEmail); err != nil {
+		return PGAdminStatus{}, err
+	}
+
+	cfg := inst.PGAdmin
+	rootSub := ""
+	if st.Settings.RootDomain != "" {
+		rootSub = "pgadmin." + inst.Name + "." + proxy.NormalizeDomain(st.Settings.RootDomain)
+	}
+	if rootSub != "" && domain == rootSub {
+		cfg.RootSubdomainSSL = true
+		cfg.RootSubdomainForceHTTPS = true
+	} else {
+		found := false
+		for i := range cfg.Domains {
+			if proxy.NormalizeDomain(cfg.Domains[i].Domain) == domain {
+				cfg.Domains[i].HasSSL = true
+				cfg.Domains[i].ForceHTTPS = true
+				found = true
+				break
+			}
+		}
+		if !found {
+			cfg.Domains = append(cfg.Domains, models.DomainConfig{
+				Domain:     domain,
+				HasSSL:     true,
+				ForceHTTPS: true,
+			})
+		}
+	}
+
+	if err := m.savePGAdminConfig(inst.ID, cfg); err != nil {
+		return PGAdminStatus{}, err
+	}
+	if err := m.proxy.SyncAll(ctx); err != nil {
+		return PGAdminStatus{}, err
+	}
+	updated, _ := m.store.FindInstance(inst.ID)
+	return m.Status(ctx, updated), nil
+}
+
+func (m *Manager) Control(ctx context.Context, inst models.OdooInstance, action string) error {
+	cName := containerNameFor(inst)
+	switch action {
+	case "start":
+		return m.docker.StartContainer(ctx, cName)
+	case "stop":
+		return m.docker.StopContainer(ctx, cName, 10)
+	case "restart":
+		return m.docker.RestartContainer(ctx, cName, 10)
+	default:
+		return fmt.Errorf("invalid action %q", action)
+	}
+}
+
+func (m *Manager) Uninstall(ctx context.Context, inst models.OdooInstance, removeData bool) (PGAdminStatus, error) {
+	cName := containerNameFor(inst)
+	_ = m.docker.StopContainer(ctx, cName, 10)
+	_ = m.docker.RemoveContainer(ctx, cName, true)
+	if removeData {
+		_ = os.RemoveAll(m.instPGAdminDir(inst))
+	}
+
+	cfg := models.PGAdminConfig{}
+	if err := m.savePGAdminConfig(inst.ID, cfg); err != nil {
+		return PGAdminStatus{}, err
+	}
+	_ = m.proxy.SyncAll(ctx)
+	updated, _ := m.store.FindInstance(inst.ID)
+	return m.Status(ctx, updated), nil
+}
+
+func (m *Manager) savePGAdminConfig(instanceID string, cfg models.PGAdminConfig) error {
+	return m.store.Update(func(s *models.State) error {
+		for i := range s.Instances {
+			if s.Instances[i].ID == instanceID {
+				s.Instances[i].PGAdmin = cfg
+				return nil
+			}
+		}
+		return fmt.Errorf("instance not found")
+	})
+}
+
+func randomPassword() string {
+	b := make([]byte, 8)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}

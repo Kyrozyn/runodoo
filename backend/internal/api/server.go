@@ -26,6 +26,7 @@ import (
 	"github.com/runodoo/runodoo/internal/models"
 	"github.com/runodoo/runodoo/internal/monitoring"
 	"github.com/runodoo/runodoo/internal/odoo"
+	"github.com/runodoo/runodoo/internal/pgadmin"
 	"github.com/runodoo/runodoo/internal/proxy"
 	"github.com/runodoo/runodoo/internal/store"
 	"github.com/runodoo/runodoo/internal/system"
@@ -44,6 +45,7 @@ type Server struct {
 	proxy       *proxy.Manager
 	backup      *backup.Manager
 	monitoring  *monitoring.Manager
+	pgadmin     *pgadmin.Manager
 }
 
 func NewServer(
@@ -57,6 +59,7 @@ func NewServer(
 	pm *proxy.Manager,
 	bm *backup.Manager,
 	mm *monitoring.Manager,
+	pgm *pgadmin.Manager,
 ) *Server {
 	return &Server{
 		cfg:         cfg,
@@ -70,6 +73,7 @@ func NewServer(
 		proxy:       pm,
 		backup:      bm,
 		monitoring:  mm,
+		pgadmin:     pgm,
 	}
 }
 
@@ -178,6 +182,15 @@ func (s *Server) Routes() http.Handler {
 	protected.HandleFunc("POST /api/instances/{id}/monitoring/control", s.handleMonitoringControl)
 	protected.HandleFunc("POST /api/instances/{id}/monitoring/resync", s.handleMonitoringResync)
 	protected.HandleFunc("DELETE /api/instances/{id}/monitoring", s.handleMonitoringUninstall)
+
+	// Database Manager (Per-instance pgAdmin 4)
+	protected.HandleFunc("GET /api/instances/{id}/pgadmin/status", s.handlePGAdminStatus)
+	protected.HandleFunc("POST /api/instances/{id}/pgadmin/install/stream", s.handlePGAdminInstallStream)
+	protected.HandleFunc("PUT /api/instances/{id}/pgadmin/config", s.handlePGAdminUpdateConfig)
+	protected.HandleFunc("POST /api/instances/{id}/pgadmin/account", s.handlePGAdminAccount)
+	protected.HandleFunc("POST /api/instances/{id}/pgadmin/ssl", s.handlePGAdminSSL)
+	protected.HandleFunc("POST /api/instances/{id}/pgadmin/control", s.handlePGAdminControl)
+	protected.HandleFunc("DELETE /api/instances/{id}/pgadmin", s.handlePGAdminUninstall)
 
 	mux.Handle("/api/", s.auth.Middleware(protected))
 
@@ -1896,6 +1909,145 @@ func (s *Server) handleMonitoringUninstall(w http.ResponseWriter, r *http.Reques
 	}
 	removeData := r.URL.Query().Get("removeData") != "false"
 	status, err := s.monitoring.Uninstall(r.Context(), inst, removeData)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, status)
+}
+
+// --- Database Manager (Per-instance pgAdmin 4) ---
+
+func (s *Server) handlePGAdminStatus(w http.ResponseWriter, r *http.Request) {
+	inst, ok := s.store.FindInstance(r.PathValue("id"))
+	if !ok {
+		writeErr(w, http.StatusNotFound, "instance not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, s.pgadmin.Status(r.Context(), inst))
+}
+
+func (s *Server) handlePGAdminInstallStream(w http.ResponseWriter, r *http.Request) {
+	inst, ok := s.store.FindInstance(r.PathValue("id"))
+	if !ok {
+		writeErr(w, http.StatusNotFound, "instance not found")
+		return
+	}
+	var req pgadmin.InstallRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("X-Accel-Buffering", "no")
+
+	flusher, _ := w.(http.Flusher)
+	fw := &flushWriter{w: w, f: flusher}
+	_, _ = fmt.Fprintf(fw, "$ runodoo pgadmin install --instance %s\n", inst.Name)
+
+	_, err := s.pgadmin.InstallWithLog(r.Context(), inst, req, func(line string) {
+		_, _ = fmt.Fprint(fw, line)
+	})
+	if err != nil {
+		_, _ = fmt.Fprintf(fw, "\n__RUNODOO_ERROR__:%s\n", err.Error())
+		return
+	}
+	_, _ = fmt.Fprintf(fw, "\n__RUNODOO_EXIT__:0\n")
+}
+
+func (s *Server) handlePGAdminUpdateConfig(w http.ResponseWriter, r *http.Request) {
+	inst, ok := s.store.FindInstance(r.PathValue("id"))
+	if !ok {
+		writeErr(w, http.StatusNotFound, "instance not found")
+		return
+	}
+	var req pgadmin.UpdateConfigRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	status, err := s.pgadmin.UpdateConfig(r.Context(), inst, req)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, status)
+}
+
+func (s *Server) handlePGAdminAccount(w http.ResponseWriter, r *http.Request) {
+	inst, ok := s.store.FindInstance(r.PathValue("id"))
+	if !ok {
+		writeErr(w, http.StatusNotFound, "instance not found")
+		return
+	}
+	var body struct {
+		Email    string `json:"email"`
+		Password string `json:"password"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	status, err := s.pgadmin.UpdateAccount(r.Context(), inst, body.Email, body.Password)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, status)
+}
+
+func (s *Server) handlePGAdminSSL(w http.ResponseWriter, r *http.Request) {
+	inst, ok := s.store.FindInstance(r.PathValue("id"))
+	if !ok {
+		writeErr(w, http.StatusNotFound, "instance not found")
+		return
+	}
+	var body struct {
+		Domain string `json:"domain"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || strings.TrimSpace(body.Domain) == "" {
+		writeErr(w, http.StatusBadRequest, "domain is required")
+		return
+	}
+	status, err := s.pgadmin.IssueDomainSSL(r.Context(), inst, body.Domain)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, status)
+}
+
+func (s *Server) handlePGAdminControl(w http.ResponseWriter, r *http.Request) {
+	inst, ok := s.store.FindInstance(r.PathValue("id"))
+	if !ok {
+		writeErr(w, http.StatusNotFound, "instance not found")
+		return
+	}
+	var body struct {
+		Action string `json:"action"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	if err := s.pgadmin.Control(r.Context(), inst, body.Action); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, s.pgadmin.Status(r.Context(), inst))
+}
+
+func (s *Server) handlePGAdminUninstall(w http.ResponseWriter, r *http.Request) {
+	inst, ok := s.store.FindInstance(r.PathValue("id"))
+	if !ok {
+		writeErr(w, http.StatusNotFound, "instance not found")
+		return
+	}
+	removeData := r.URL.Query().Get("removeData") != "false"
+	status, err := s.pgadmin.Uninstall(r.Context(), inst, removeData)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return

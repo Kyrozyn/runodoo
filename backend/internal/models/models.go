@@ -92,6 +92,7 @@ type OdooInstance struct {
 	CustomConf        string            `json:"customConf"`
 	Resources         ResourceConfig    `json:"resources"`
 	Monitoring        MonitoringConfig  `json:"monitoring"`
+	PGAdmin           PGAdminConfig     `json:"pgadmin"`
 	CreatedAt         time.Time         `json:"createdAt"`
 	UpdatedAt         time.Time         `json:"updatedAt"`
 }
@@ -257,6 +258,20 @@ type MonitoringConfig struct {
 	GrafanaUser             string         `json:"grafanaUser"`
 	GrafanaPassword         string         `json:"grafanaPassword"`
 	AllowAnonymous          bool           `json:"allowAnonymous"`
+}
+
+// PGAdminConfig stores per-instance pgAdmin 4 deployment configuration.
+type PGAdminConfig struct {
+	Installed               bool           `json:"installed"`
+	ContainerName           string         `json:"containerName"`
+	ExposePort              bool           `json:"exposePort"`
+	HTTPPort                int            `json:"httpPort"`
+	UseRootSubdomain        bool           `json:"useRootSubdomain"`
+	RootSubdomainSSL        bool           `json:"rootSubdomainSsl"`
+	RootSubdomainForceHTTPS bool           `json:"rootSubdomainForceHttps"`
+	Domains                 []DomainConfig `json:"domains"`
+	Email                   string         `json:"email"`
+	Password                string         `json:"password"`
 }
 
 // DiskBenchmark stores measured host disk throughput and IOPS for percentage limit templates.

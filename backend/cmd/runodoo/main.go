@@ -18,6 +18,7 @@ import (
 	"github.com/runodoo/runodoo/internal/docker"
 	"github.com/runodoo/runodoo/internal/monitoring"
 	"github.com/runodoo/runodoo/internal/odoo"
+	"github.com/runodoo/runodoo/internal/pgadmin"
 	"github.com/runodoo/runodoo/internal/proxy"
 	"github.com/runodoo/runodoo/internal/store"
 )
@@ -55,6 +56,7 @@ func main() {
 	odooMgr := odoo.NewManager(cfg, st, dc, dbMgr, addonMgr, proxyMgr)
 	backupMgr := backup.NewManager(cfg, st, dc, dbMgr)
 	monMgr := monitoring.NewManager(cfg, st, dc, dbMgr, proxyMgr)
+	pgadminMgr := pgadmin.NewManager(cfg, st, dc, dbMgr, proxyMgr)
 
 	// Start scheduled backup cron runner & monitoring log shipper
 	backupMgr.StartScheduler()
@@ -74,7 +76,7 @@ func main() {
 		}
 	}()
 
-	srv := api.NewServer(cfg, st, authMgr, dc, odooMgr, dbMgr, addonMgr, proxyMgr, backupMgr, monMgr)
+	srv := api.NewServer(cfg, st, authMgr, dc, odooMgr, dbMgr, addonMgr, proxyMgr, backupMgr, monMgr, pgadminMgr)
 	httpServer := &http.Server{
 		Addr:              ":" + cfg.Port,
 		Handler:           srv.Routes(),

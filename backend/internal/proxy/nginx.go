@@ -229,6 +229,43 @@ func (m *Manager) writeConfigsWithFlag() (bool, error) {
 		}
 	}
 
+	// 5. Per-instance pgAdmin vhosts
+	for _, inst := range st.Instances {
+		if !inst.PGAdmin.Installed {
+			continue
+		}
+		var pDomains []models.DomainConfig
+		if inst.PGAdmin.UseRootSubdomain && st.Settings.RootDomain != "" {
+			pDomains = append(pDomains, models.DomainConfig{
+				Domain:     "pgadmin." + inst.Name + "." + NormalizeDomain(st.Settings.RootDomain),
+				HasSSL:     inst.PGAdmin.RootSubdomainSSL,
+				ForceHTTPS: inst.PGAdmin.RootSubdomainForceHTTPS || inst.PGAdmin.RootSubdomainSSL,
+			})
+		}
+		pDomains = append(pDomains, inst.PGAdmin.Domains...)
+
+		pgadminContainer := inst.PGAdmin.ContainerName
+		if pgadminContainer == "" {
+			pgadminContainer = "runodoo-pgadmin-" + inst.Name
+		}
+
+		var sb strings.Builder
+		for _, d := range pDomains {
+			if strings.TrimSpace(d.Domain) == "" {
+				continue
+			}
+			hasAnyDomain = true
+			sb.WriteString(m.renderServiceVhost(pgadminContainer+":80", "pgadmin_upstream", d))
+			sb.WriteString("\n")
+		}
+		if sb.Len() > 0 {
+			fileName := fmt.Sprintf("runodoo-pgadmin-%s.conf", inst.Name)
+			if err := os.WriteFile(filepath.Join(confDir, fileName), []byte(sb.String()), 0o644); err != nil {
+				return false, err
+			}
+		}
+	}
+
 	return hasAnyDomain, nil
 }
 
@@ -441,9 +478,12 @@ server {
 }
 
 func (m *Manager) renderGrafanaVhost(grafanaContainer string, d models.DomainConfig) string {
+	return m.renderServiceVhost(grafanaContainer+":3000", "grafana_upstream", d)
+}
+
+func (m *Manager) renderServiceVhost(upstream, varName string, d models.DomainConfig) string {
 	domain := NormalizeDomain(d.Domain)
 	useSSL := d.HasSSL && m.CertExists(domain)
-	upstream := grafanaContainer + ":3000"
 
 	var sb strings.Builder
 	sb.WriteString(fmt.Sprintf(`server {
@@ -465,10 +505,10 @@ func (m *Manager) renderGrafanaVhost(grafanaContainer string, d models.DomainCon
 	} else {
 		sb.WriteString(fmt.Sprintf(`
     resolver 127.0.0.11 valid=10s ipv6=off;
-    set $grafana_upstream %s;
+    set $%s %s;
 
     location / {
-        proxy_pass http://$grafana_upstream;
+        proxy_pass http://$%s;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection "upgrade";
@@ -479,7 +519,7 @@ func (m *Manager) renderGrafanaVhost(grafanaContainer string, d models.DomainCon
         proxy_read_timeout 300s;
     }
 }
-`, upstream))
+`, varName, upstream, varName))
 	}
 
 	if useSSL {
@@ -495,10 +535,10 @@ server {
     ssl_ciphers HIGH:!aNULL:!MD5;
 
     resolver 127.0.0.11 valid=10s ipv6=off;
-    set $grafana_upstream %s;
+    set $%s %s;
 
     location / {
-        proxy_pass http://$grafana_upstream;
+        proxy_pass http://$%s;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection "upgrade";
@@ -509,7 +549,7 @@ server {
         proxy_read_timeout 300s;
     }
 }
-`, domain, domain, domain, upstream))
+`, domain, domain, domain, varName, upstream, varName))
 	}
 
 	return sb.String()

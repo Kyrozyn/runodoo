@@ -12,6 +12,8 @@ import type {
   DiskBenchmark,
   OdooInstance,
   OdooVersionInfo,
+  PGAdminConfig,
+  PGAdminStatus,
   PanelSettings,
   PostgresMetrics,
   PostgresSetting,
@@ -500,6 +502,47 @@ export const api = {
   monitoringUninstall: (instanceId: string, removeData = true) =>
     request<MonitoringStatus>(
       `/api/instances/${instanceId}/monitoring?removeData=${removeData ? 'true' : 'false'}`,
+      { method: 'DELETE' }
+    ),
+
+  // Database Manager (Per-instance pgAdmin 4)
+  pgadminStatus: (instanceId: string) =>
+    request<PGAdminStatus>(`/api/instances/${instanceId}/pgadmin/status`),
+  pgadminInstallStream: (
+    instanceId: string,
+    payload: {
+      exposePort: boolean
+      httpPort: number
+      useRootSubdomain: boolean
+      domains: { domain: string; hasSsl: boolean; forceHttps: boolean }[]
+      email: string
+      password: string
+    },
+    onChunk: (text: string) => void
+  ) => streamExecRequest(`/api/instances/${instanceId}/pgadmin/install/stream`, payload, onChunk),
+  pgadminUpdateConfig: (instanceId: string, payload: Partial<PGAdminConfig>) =>
+    request<PGAdminStatus>(`/api/instances/${instanceId}/pgadmin/config`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  pgadminUpdateAccount: (instanceId: string, email: string, password: string) =>
+    request<PGAdminStatus>(`/api/instances/${instanceId}/pgadmin/account`, {
+      method: 'POST',
+      body: JSON.stringify({ email, password }),
+    }),
+  pgadminIssueSSL: (instanceId: string, domain: string) =>
+    request<PGAdminStatus>(`/api/instances/${instanceId}/pgadmin/ssl`, {
+      method: 'POST',
+      body: JSON.stringify({ domain }),
+    }),
+  pgadminControl: (instanceId: string, action: 'start' | 'stop' | 'restart') =>
+    request<PGAdminStatus>(`/api/instances/${instanceId}/pgadmin/control`, {
+      method: 'POST',
+      body: JSON.stringify({ action }),
+    }),
+  pgadminUninstall: (instanceId: string, removeData = true) =>
+    request<PGAdminStatus>(
+      `/api/instances/${instanceId}/pgadmin?removeData=${removeData ? 'true' : 'false'}`,
       { method: 'DELETE' }
     ),
 }
