@@ -302,7 +302,7 @@ func (m *Manager) executeJob(jobID string) {
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 7*24*time.Hour)
 	defer cancel()
 
 	setStep := func(step string) {

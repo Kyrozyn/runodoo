@@ -28,7 +28,7 @@ type Client struct {
 func NewClient(socketPath string) *Client {
 	transport := &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			var d net.Dialer
+			d := net.Dialer{Timeout: 15 * time.Second}
 			return d.DialContext(ctx, "unix", socketPath)
 		},
 	}
@@ -37,7 +37,6 @@ func NewClient(socketPath string) *Client {
 		baseURL:    "http://docker/v1.43",
 		httpClient: &http.Client{
 			Transport: transport,
-			Timeout:   15 * time.Minute,
 		},
 	}
 }
