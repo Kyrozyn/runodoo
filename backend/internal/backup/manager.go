@@ -1105,13 +1105,6 @@ func extractZipSafe(zipPath, tmpDir string) error {
 			return err
 		}
 	}
-
-	if neutralize {
-		step("Neutralizing database...")
-		if err := m.db.NeutralizeDatabase(ctx, inst, targetDBName); err != nil {
-			return fmt.Errorf("database restored, but neutralization failed: %w", err)
-		}
-	}
 	return nil
 }
 
