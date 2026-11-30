@@ -68,11 +68,23 @@ is_port_in_use() {
     return 1
 }
 
-RUNODOO_OWNS_PORT=false
+EXISTING_PORT=""
 if $DOCKER_CMD ps -a --format '{{.Names}}' 2>/dev/null | grep -qx "runodoo"; then
-    if $DOCKER_CMD port runodoo 3000/tcp 2>/dev/null | grep -qE ":${PANEL_PORT}$"; then
-        RUNODOO_OWNS_PORT=true
+    EXISTING_PORT="$($DOCKER_CMD inspect --format '{{with (index .HostConfig.PortBindings "3000/tcp")}}{{(index . 0).HostPort}}{{end}}' runodoo 2>/dev/null | tr -d '[:space:]')"
+    if [ -z "$EXISTING_PORT" ]; then
+        EXISTING_PORT="$($DOCKER_CMD port runodoo 3000/tcp 2>/dev/null | head -n1 | awk -F: '{print $NF}' | tr -d '[:space:]')"
     fi
+fi
+
+# Preserve existing RunOdoo port on update unless RUNODOO_PORT was explicitly provided
+if [ -z "${RUNODOO_PORT:-}" ] && [ -n "$EXISTING_PORT" ]; then
+    PANEL_PORT="${EXISTING_PORT}"
+    echo "Detected existing RunOdoo container on port ${PANEL_PORT} (updating)..."
+fi
+
+RUNODOO_OWNS_PORT=false
+if [ -n "$EXISTING_PORT" ] && [ "$EXISTING_PORT" = "$PANEL_PORT" ]; then
+    RUNODOO_OWNS_PORT=true
 fi
 
 if [ "$RUNODOO_OWNS_PORT" = false ] && is_port_in_use "${PANEL_PORT}"; then
@@ -87,7 +99,7 @@ if [ "$RUNODOO_OWNS_PORT" = false ] && is_port_in_use "${PANEL_PORT}"; then
                 echo "Invalid port. Please enter a number between 1 and 65535." > /dev/tty
                 continue
             fi
-            if is_port_in_use "${NEW_PORT}"; then
+            if [ "$NEW_PORT" != "$EXISTING_PORT" ] && is_port_in_use "${NEW_PORT}"; then
                 echo "Port ${NEW_PORT} is also in use. Please choose another port." > /dev/tty
                 continue
             fi
