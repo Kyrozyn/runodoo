@@ -14,6 +14,7 @@ import {
   RefreshCw,
   RotateCw,
   Save,
+  ShieldAlert,
   Sliders,
   Sparkles,
   Trash2,
@@ -414,6 +415,29 @@ export function DatabaseInstanceDetail({
                     <Sparkles className="h-3 w-3" />
                   )}
                   Vacuum
+                </button>
+                <button
+                  disabled={!!busyAction}
+                  onClick={async () => {
+                    if (!confirm(`Neutralize database "${db.name}"? Ini akan menonaktifkan cron, mail server, dan payment providers untuk environment dev/staging.`)) return
+                    setBusyAction(`neutralize:${db.name}`)
+                    try {
+                      await api.neutralizeDatabase(instance.id, db.name)
+                      notify(`Database "${db.name}" neutralized!`)
+                    } catch (err) {
+                      notify(err instanceof Error ? err.message : 'Neutralize failed', 'error')
+                    } finally {
+                      setBusyAction(null)
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-800 hover:bg-amber-100 disabled:opacity-50 cursor-pointer"
+                >
+                  {busyAction === `neutralize:${db.name}` ? (
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                  ) : (
+                    <ShieldAlert className="h-3 w-3" />
+                  )}
+                  {busyAction === `neutralize:${db.name}` ? 'Neutralizing...' : 'Neutralize'}
                 </button>
                 <button
                   disabled={!!busyAction}

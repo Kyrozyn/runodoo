@@ -135,6 +135,7 @@ func (s *Server) Routes() http.Handler {
 	protected.HandleFunc("GET /api/instances/{id}/databases", s.handleListInstanceDatabases)
 	protected.HandleFunc("POST /api/instances/{id}/databases", s.handleCreateDatabase)
 	protected.HandleFunc("POST /api/instances/{id}/databases/duplicate", s.handleDuplicateDatabase)
+	protected.HandleFunc("POST /api/instances/{id}/databases/{dbName}/neutralize", s.handleNeutralizeDatabase)
 	protected.HandleFunc("DELETE /api/instances/{id}/databases/{dbName}", s.handleDropDatabase)
 	protected.HandleFunc("GET /api/instances/{id}/postgres/metrics", s.handlePostgresMetrics)
 	protected.HandleFunc("GET /api/instances/{id}/postgres/config", s.handleGetPostgresConfig)
@@ -1361,6 +1362,20 @@ func (s *Server) handlePostgresMaintenance(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "message": msg})
+}
+
+func (s *Server) handleNeutralizeDatabase(w http.ResponseWriter, r *http.Request) {
+	inst, ok := s.store.FindInstance(r.PathValue("id"))
+	if !ok {
+		writeErr(w, http.StatusNotFound, "instance not found")
+		return
+	}
+	dbName := r.PathValue("dbName")
+	if err := s.db.NeutralizeDatabase(r.Context(), inst, dbName); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
 // --- Addons ---

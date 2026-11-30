@@ -325,6 +325,10 @@ export const api = {
     request<{ ok: boolean }>(`/api/instances/${instanceId}/databases/${encodeURIComponent(dbName)}`, {
       method: 'DELETE',
     }),
+  neutralizeDatabase: (instanceId: string, dbName: string) =>
+    request<{ ok: boolean }>(`/api/instances/${instanceId}/databases/${encodeURIComponent(dbName)}/neutralize`, {
+      method: 'POST',
+    }),
   getPostgresMetrics: (instanceId: string) =>
     request<PostgresMetrics>(`/api/instances/${instanceId}/postgres/metrics`),
   getPostgresConfig: (instanceId: string) =>

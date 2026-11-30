@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { ArrowRight, Copy, Database, Download, Loader2, Plus, RefreshCw, Server, Trash2 } from 'lucide-react'
+import { ArrowRight, Copy, Database, Download, Loader2, Plus, RefreshCw, Server, ShieldAlert, Trash2 } from 'lucide-react'
 import { api } from '../api/client'
 import type { DatabaseInfo, OdooInstance } from '../types'
 import { Modal, StatusBadge } from '../components/UI'
@@ -203,6 +203,29 @@ export function Databases({ notify }: { notify: (msg: string, type?: 'success' |
                     className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50 cursor-pointer"
                   >
                     <Copy className="h-3 w-3" /> Duplicate
+                  </button>
+                  <button
+                    disabled={!!busyKey}
+                    onClick={async () => {
+                      if (!confirm(`Neutralize database "${db.name}"? Ini akan menonaktifkan cron, mail server, dan payment providers untuk environment dev/staging.`)) return
+                      setBusyKey(`neutralize:${db.name}`)
+                      try {
+                        await api.neutralizeDatabase(db.instanceId!, db.name)
+                        notify(`Database "${db.name}" neutralized!`)
+                      } catch (err) {
+                        notify(err instanceof Error ? err.message : 'Neutralize failed', 'error')
+                      } finally {
+                        setBusyKey(null)
+                      }
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-800 hover:bg-amber-100 disabled:opacity-50 cursor-pointer"
+                  >
+                    {busyKey === `neutralize:${db.name}` ? (
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    ) : (
+                      <ShieldAlert className="h-3 w-3" />
+                    )}
+                    {busyKey === `neutralize:${db.name}` ? 'Neutralizing...' : 'Neutralize'}
                   </button>
                   <button
                     disabled={!!busyKey}
