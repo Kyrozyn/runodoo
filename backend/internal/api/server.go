@@ -770,10 +770,43 @@ func (s *Server) handleStartInstance(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
+func (s *Server) ensureNoPendingNeutralizeRestore(ctx context.Context, containerNameOrID string) error {
+	st := s.store.Get()
+	var resolvedName string
+	for _, j := range st.BackupJobs {
+		if j.Type != models.BackupJobRestore || !j.Neutralize {
+			continue
+		}
+		if j.Status != models.BackupJobQueued && j.Status != models.BackupJobRunning {
+			continue
+		}
+		inst, ok := s.store.FindInstance(j.InstanceID)
+		if !ok {
+			continue
+		}
+		if containerNameOrID == inst.ContainerName {
+			return fmt.Errorf("cannot stop or restart container '%s' while a restore job with neutralization is %s for database '%s'", inst.ContainerName, j.Status, j.DBName)
+		}
+		if resolvedName == "" {
+			if insp, err := s.docker.InspectContainer(ctx, containerNameOrID); err == nil {
+				resolvedName = strings.TrimPrefix(insp.Name, "/")
+			}
+		}
+		if resolvedName != "" && resolvedName == inst.ContainerName {
+			return fmt.Errorf("cannot stop or restart container '%s' while a restore job with neutralization is %s for database '%s'", inst.ContainerName, j.Status, j.DBName)
+		}
+	}
+	return nil
+}
+
 func (s *Server) handleStopInstance(w http.ResponseWriter, r *http.Request) {
 	inst, ok := s.store.FindInstance(r.PathValue("id"))
 	if !ok {
 		writeErr(w, http.StatusNotFound, "instance not found")
+		return
+	}
+	if err := s.ensureNoPendingNeutralizeRestore(r.Context(), inst.ContainerName); err != nil {
+		writeErr(w, http.StatusConflict, err.Error())
 		return
 	}
 	if err := s.docker.StopContainer(r.Context(), inst.ContainerName, 15); err != nil {
@@ -787,6 +820,10 @@ func (s *Server) handleRestartInstance(w http.ResponseWriter, r *http.Request) {
 	inst, ok := s.store.FindInstance(r.PathValue("id"))
 	if !ok {
 		writeErr(w, http.StatusNotFound, "instance not found")
+		return
+	}
+	if err := s.ensureNoPendingNeutralizeRestore(r.Context(), inst.ContainerName); err != nil {
+		writeErr(w, http.StatusConflict, err.Error())
 		return
 	}
 	if err := s.docker.RestartContainer(r.Context(), inst.ContainerName, 15); err != nil {
@@ -1490,6 +1527,7 @@ func (s *Server) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		InstanceID   string `json:"instanceId"`
 		TargetDBName string `json:"targetDbName"`
+		Neutralize   bool   `json:"neutralize"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid request body")
@@ -1523,7 +1561,7 @@ func (s *Server) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 		targetDB = backupRec.DBName
 	}
 
-	job, err := s.backup.EnqueueRestore(inst, backupRec.FilePath, targetDB, "restore", backupRec.ID, backupRec.FileName, false)
+	job, err := s.backup.EnqueueRestore(inst, backupRec.FilePath, targetDB, "restore", backupRec.ID, backupRec.FileName, false, body.Neutralize)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
@@ -1542,6 +1580,7 @@ func (s *Server) handleUploadRestoreBackup(w http.ResponseWriter, r *http.Reques
 		writeErr(w, http.StatusBadRequest, "targetDbName is required")
 		return
 	}
+	neutralize := r.FormValue("neutralize") == "true" || r.FormValue("neutralize") == "1"
 	inst, ok := s.store.FindInstance(instanceID)
 	if !ok {
 		writeErr(w, http.StatusNotFound, "instance not found")
@@ -1578,7 +1617,7 @@ func (s *Server) handleUploadRestoreBackup(w http.ResponseWriter, r *http.Reques
 	}
 	tmp.Close()
 
-	job, err := s.backup.EnqueueRestore(inst, tmpPath, targetDB, "upload-restore", "", hdr.Filename, true)
+	job, err := s.backup.EnqueueRestore(inst, tmpPath, targetDB, "upload-restore", "", hdr.Filename, true, neutralize)
 	if err != nil {
 		_ = os.Remove(tmpPath)
 		writeErr(w, http.StatusBadRequest, err.Error())
@@ -1692,7 +1731,12 @@ func (s *Server) handleContainerStart(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleContainerStop(w http.ResponseWriter, r *http.Request) {
-	if err := s.docker.StopContainer(r.Context(), r.PathValue("id"), 15); err != nil {
+	id := r.PathValue("id")
+	if err := s.ensureNoPendingNeutralizeRestore(r.Context(), id); err != nil {
+		writeErr(w, http.StatusConflict, err.Error())
+		return
+	}
+	if err := s.docker.StopContainer(r.Context(), id, 15); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -1700,7 +1744,12 @@ func (s *Server) handleContainerStop(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleContainerRestart(w http.ResponseWriter, r *http.Request) {
-	if err := s.docker.RestartContainer(r.Context(), r.PathValue("id"), 15); err != nil {
+	id := r.PathValue("id")
+	if err := s.ensureNoPendingNeutralizeRestore(r.Context(), id); err != nil {
+		writeErr(w, http.StatusConflict, err.Error())
+		return
+	}
+	if err := s.docker.RestartContainer(r.Context(), id, 15); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}

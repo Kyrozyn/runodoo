@@ -44,7 +44,9 @@ export function Backups({
   const [dbName, setDbName] = useState('')
   const [restoreInstId, setRestoreInstId] = useState('')
   const [restoreDbName, setRestoreDbName] = useState('')
+  const [restoreNeutralize, setRestoreNeutralize] = useState(false)
   const [uploadFile, setUploadFile] = useState<File | null>(null)
+  const [uploadNeutralize, setUploadNeutralize] = useState(false)
   const [cronExpr, setCronExpr] = useState('0 2 * * *')
   const [retention, setRetention] = useState(7)
 
@@ -144,11 +146,12 @@ export function Backups({
     if (!uploadFile) return
     setBusy(true)
     try {
-      await api.uploadRestoreBackup(instId, dbName.trim(), uploadFile)
+      await api.uploadRestoreBackup(instId, dbName.trim(), uploadFile, undefined, uploadNeutralize)
       notify(`Restore queued for "${dbName.trim()}"! Check Backup Jobs below for progress.`)
       setShowUpload(false)
       setDbName('')
       setUploadFile(null)
+      setUploadNeutralize(false)
       load()
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Failed queueing restore', 'error')
@@ -162,9 +165,10 @@ export function Backups({
     if (!restoreTarget || !restoreInstId) return
     setBusy(true)
     try {
-      await api.restoreBackup(restoreTarget.id, restoreInstId, restoreDbName.trim())
+      await api.restoreBackup(restoreTarget.id, restoreInstId, restoreDbName.trim(), restoreNeutralize)
       notify(`Restore queued for "${restoreDbName.trim()}"! Check Backup Jobs below for progress.`)
       setRestoreTarget(null)
+      setRestoreNeutralize(false)
       load()
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Failed queueing restore', 'error')
@@ -263,6 +267,11 @@ export function Backups({
                   <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-normal text-slate-600">
                     {j.source}
                   </span>
+                  {j.neutralize && (
+                    <span className="rounded bg-amber-50 border border-amber-200 px-1.5 py-0.5 text-[10px] font-medium text-amber-700">
+                      neutralized
+                    </span>
+                  )}
                 </div>
                 <div className="text-xs text-slate-500">
                   {j.error ? (
@@ -359,6 +368,7 @@ export function Backups({
                         setRestoreTarget(b)
                         setRestoreInstId(instances.some((i) => i.id === b.instanceId) ? b.instanceId : instances[0]?.id || '')
                         setRestoreDbName(b.dbName)
+                        setRestoreNeutralize(false)
                       }}
                       className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-xs font-medium text-indigo-700 hover:bg-indigo-100 cursor-pointer"
                     >
@@ -456,7 +466,7 @@ export function Backups({
         </form>
       </Modal>
 
-      <Modal open={showUpload} onClose={() => setShowUpload(false)} title="Upload & Restore Database">
+      <Modal open={showUpload} onClose={() => { setShowUpload(false); setUploadNeutralize(false) }} title="Upload & Restore Database">
         <form onSubmit={handleUploadRestore} className="space-y-4">
           <select value={instId} onChange={(e) => setInstId(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm">
             {instances.map((i) => <option key={i.id} value={i.id}>{i.name}</option>)}
@@ -466,14 +476,25 @@ export function Backups({
             <input type="file" accept=".zip,.sql,.dump,.backup" required onChange={(e) => setUploadFile(e.target.files?.[0] || null)} className="w-full rounded-lg border border-slate-300 p-2 text-sm" />
             <p className="mt-1 text-xs text-slate-500">Supported: <code>.sql</code> (psql), <code>.dump</code> / <code>.backup</code> (pg_restore), or <code>.zip</code> (Odoo backup + filestore).</p>
           </div>
+          <label className="flex items-start gap-2.5 rounded-lg border border-amber-200 bg-amber-50/60 p-3 text-xs text-slate-700 cursor-pointer">
+            <input
+              type="checkbox"
+              className="mt-0.5"
+              checked={uploadNeutralize}
+              onChange={(e) => setUploadNeutralize(e.target.checked)}
+            />
+            <span>
+              <strong>Neutralize database (Dev / Staging)</strong> — menonaktifkan scheduled actions (cron), mail server, dan payment providers setelah restore (container Odoo harus sedang berjalan).
+            </span>
+          </label>
           <div className="flex justify-end gap-2">
-            <button type="button" onClick={() => setShowUpload(false)} className="rounded-lg border border-slate-300 px-4 py-2 text-sm cursor-pointer">Cancel</button>
+            <button type="button" onClick={() => { setShowUpload(false); setUploadNeutralize(false) }} className="rounded-lg border border-slate-300 px-4 py-2 text-sm cursor-pointer">Cancel</button>
             <button type="submit" disabled={busy} className="rounded-lg bg-[#714B67] px-4 py-2 text-sm font-semibold text-white cursor-pointer">{busy ? 'Restoring...' : 'Restore Now'}</button>
           </div>
         </form>
       </Modal>
 
-      <Modal open={!!restoreTarget} onClose={() => setRestoreTarget(null)} title={`Restore ${restoreTarget?.fileName}`}>
+      <Modal open={!!restoreTarget} onClose={() => { setRestoreTarget(null); setRestoreNeutralize(false) }} title={`Restore ${restoreTarget?.fileName}`}>
         <form onSubmit={handleRestoreExisting} className="space-y-4">
           <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg p-3">
             <strong>Note:</strong> Only the database matching <strong>Target Database Name</strong> on the selected <strong>Target Instance</strong> will be dropped and recreated if it already exists. Using a new database name will create a fresh database without affecting existing ones.
@@ -501,8 +522,19 @@ export function Backups({
             <label className="block text-xs font-medium text-slate-700 mb-1">Target Database Name</label>
             <input type="text" required value={restoreDbName} onChange={(e) => setRestoreDbName(e.target.value)} placeholder="Target database name" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
           </div>
+          <label className="flex items-start gap-2.5 rounded-lg border border-amber-200 bg-amber-50/60 p-3 text-xs text-slate-700 cursor-pointer">
+            <input
+              type="checkbox"
+              className="mt-0.5"
+              checked={restoreNeutralize}
+              onChange={(e) => setRestoreNeutralize(e.target.checked)}
+            />
+            <span>
+              <strong>Neutralize database (Dev / Staging)</strong> — menonaktifkan scheduled actions (cron), mail server, dan payment providers setelah restore (container Odoo harus sedang berjalan).
+            </span>
+          </label>
           <div className="flex justify-end gap-2">
-            <button type="button" onClick={() => setRestoreTarget(null)} className="rounded-lg border border-slate-300 px-4 py-2 text-sm cursor-pointer">Cancel</button>
+            <button type="button" onClick={() => { setRestoreTarget(null); setRestoreNeutralize(false) }} className="rounded-lg border border-slate-300 px-4 py-2 text-sm cursor-pointer">Cancel</button>
             <button type="submit" disabled={busy || !restoreInstId || !restoreDbName.trim()} className="rounded-lg bg-[#714B67] px-4 py-2 text-sm font-semibold text-white disabled:opacity-60 cursor-pointer">{busy ? 'Restoring...' : 'Confirm Restore'}</button>
           </div>
         </form>

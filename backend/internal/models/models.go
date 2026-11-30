@@ -206,6 +206,7 @@ type BackupJob struct {
 	Logs             []string        `json:"logs,omitempty"`
 	ScheduleID       string          `json:"scheduleId,omitempty"`
 	Retention    int             `json:"retention,omitempty"`
+	Neutralize   bool            `json:"neutralize,omitempty"`
 	ZipPath      string          `json:"-"`
 	CleanupZip   bool            `json:"-"`
 	CreatedAt    time.Time       `json:"createdAt"`

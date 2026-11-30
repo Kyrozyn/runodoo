@@ -172,9 +172,16 @@ func (m *Manager) EnqueueBackup(inst models.OdooInstance, dbName, source, schedu
 }
 
 // EnqueueRestore adds a restore job to the FIFO queue and returns immediately.
-func (m *Manager) EnqueueRestore(inst models.OdooInstance, zipPath, targetDBName, source, backupID, fileName string, cleanupZip bool) (*models.BackupJob, error) {
+func (m *Manager) EnqueueRestore(inst models.OdooInstance, zipPath, targetDBName, source, backupID, fileName string, cleanupZip, neutralize bool) (*models.BackupJob, error) {
 	if strings.TrimSpace(targetDBName) == "" {
 		return nil, fmt.Errorf("target database name is required")
+	}
+	if neutralize {
+		checkCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := m.db.EnsureOdooRunning(checkCtx, inst); err != nil {
+			return nil, fmt.Errorf("cannot queue restore with neutralization: %w", err)
+		}
 	}
 	if source == "" {
 		source = "restore"
@@ -190,6 +197,7 @@ func (m *Manager) EnqueueRestore(inst models.OdooInstance, zipPath, targetDBName
 		BackupID:     backupID,
 		FileName:     fileName,
 		Step:         "Queued",
+		Neutralize:   neutralize,
 		ZipPath:      zipPath,
 		CleanupZip:   cleanupZip,
 		CreatedAt:    time.Now(),
@@ -355,7 +363,7 @@ func (m *Manager) executeJob(jobID string) {
 				}
 			})
 		}
-		err := m.restoreBackupWithProgress(ctx, inst, job.ZipPath, job.DBName, onProgress)
+		err := m.restoreBackupWithProgress(ctx, inst, job.ZipPath, job.DBName, job.Neutralize, onProgress)
 		finished := time.Now()
 		if err != nil {
 			_ = m.updateJob(jobID, func(j *models.BackupJob) {
@@ -531,12 +539,17 @@ type restoreProgress struct {
 
 // RestoreBackup restores a .zip, .sql, or .dump/.backup file into targetDBName.
 func (m *Manager) RestoreBackup(ctx context.Context, inst models.OdooInstance, archivePath, targetDBName string) error {
-	return m.restoreBackupWithProgress(ctx, inst, archivePath, targetDBName, nil)
+	return m.restoreBackupWithProgress(ctx, inst, archivePath, targetDBName, false, nil)
 }
 
-func (m *Manager) restoreBackupWithProgress(ctx context.Context, inst models.OdooInstance, archivePath, targetDBName string, onProgress func(restoreProgress)) error {
+func (m *Manager) restoreBackupWithProgress(ctx context.Context, inst models.OdooInstance, archivePath, targetDBName string, neutralize bool, onProgress func(restoreProgress)) error {
 	if targetDBName == "" {
 		return fmt.Errorf("target database name is required")
+	}
+	if neutralize {
+		if err := m.db.EnsureOdooRunning(ctx, inst); err != nil {
+			return fmt.Errorf("cannot start restore with neutralization: %w", err)
+		}
 	}
 
 	var (
@@ -960,6 +973,13 @@ END$$;`, inst.DBUser, inst.DBUser)
 			_ = copyDir(srcFS, dstFS)
 		}
 	}
+
+	if neutralize {
+		setStep("Neutralizing database...")
+		if err := m.db.NeutralizeDatabase(ctx, inst, targetDBName); err != nil {
+			return fmt.Errorf("database restored, but neutralization failed: %w", err)
+		}
+	}
 	return nil
 }
 
@@ -1083,6 +1103,13 @@ func extractZipSafe(zipPath, tmpDir string) error {
 		out.Close()
 		if err != nil {
 			return err
+		}
+	}
+
+	if neutralize {
+		step("Neutralizing database...")
+		if err := m.db.NeutralizeDatabase(ctx, inst, targetDBName); err != nil {
+			return fmt.Errorf("database restored, but neutralization failed: %w", err)
 		}
 	}
 	return nil

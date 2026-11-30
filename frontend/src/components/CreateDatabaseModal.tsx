@@ -11,6 +11,7 @@ export interface CreateOdooDBPayload {
   lang: string
   countryCode: string
   demo: boolean
+  neutralize: boolean
 }
 
 const LANGUAGES = [
@@ -62,6 +63,7 @@ export function CreateDatabaseModal({
   const [lang, setLang] = useState('en_US')
   const [countryCode, setCountryCode] = useState('id')
   const [demo, setDemo] = useState(false)
+  const [neutralize, setNeutralize] = useState(false)
   const [submitting, setSubmitting] = useState(false)
 
   const targetInstId = fixedInstanceId || selectedInst || instances?.[0]?.id || ''
@@ -79,11 +81,13 @@ export function CreateDatabaseModal({
         lang,
         countryCode,
         demo,
+        neutralize,
       })
       setName('')
       setPassword('')
       setPhone('')
       setDemo(false)
+      setNeutralize(false)
       onClose()
     } finally {
       setSubmitting(false)
@@ -206,6 +210,19 @@ export function CreateDatabaseModal({
           />
           <span>
             <strong>Demo data</strong> — centang untuk mengisi data contoh (hanya untuk testing/evaluasi, jangan untuk production).
+          </span>
+        </label>
+
+        <label className="flex items-start gap-2.5 rounded-lg border border-amber-200 bg-amber-50/60 p-3 text-xs text-slate-700 cursor-pointer">
+          <input
+            type="checkbox"
+            className="mt-0.5"
+            checked={neutralize}
+            disabled={submitting}
+            onChange={(e) => setNeutralize(e.target.checked)}
+          />
+          <span>
+            <strong>Neutralize database (Dev / Staging)</strong> — menonaktifkan scheduled actions (cron), outgoing/incoming mail server, dan payment providers agar aman untuk environment dev/staging.
           </span>
         </label>
 

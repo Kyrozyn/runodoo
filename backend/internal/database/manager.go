@@ -235,6 +235,7 @@ type CreateOdooDatabaseRequest struct {
 	Lang        string `json:"lang"`
 	CountryCode string `json:"countryCode"`
 	Demo        bool   `json:"demo"`
+	Neutralize  bool   `json:"neutralize"`
 }
 
 var reAlertDanger = regexp.MustCompile(`(?s)alert-danger[^>]*>(.*?)</div>`)
@@ -291,6 +292,11 @@ func (m *Manager) CreateOdooDatabase(ctx context.Context, inst models.OdooInstan
 
 	// Odoo redirects (303/302) to /web or /odoo on successful database creation
 	if resp.StatusCode == http.StatusSeeOther || resp.StatusCode == http.StatusFound {
+		if req.Neutralize {
+			if err := m.NeutralizeDatabase(ctx, inst, req.Name); err != nil {
+				return fmt.Errorf("database '%s' was created, but neutralization failed: %w", req.Name, err)
+			}
+		}
 		return nil
 	}
 
@@ -413,6 +419,37 @@ func (m *Manager) DuplicateDatabase(ctx context.Context, inst models.OdooInstanc
 	dstFS := filepath.Join(m.cfg.InstancesDir(), inst.Name, "data", "filestore", dstDB)
 	if _, err := os.Stat(srcFS); err == nil {
 		_ = copyDir(srcFS, dstFS)
+	}
+	return nil
+}
+
+// EnsureOdooRunning verifies that the instance's Odoo container exists and is currently running.
+func (m *Manager) EnsureOdooRunning(ctx context.Context, inst models.OdooInstance) error {
+	insp, err := m.docker.InspectContainer(ctx, inst.ContainerName)
+	if err != nil || !insp.State.Running {
+		return fmt.Errorf("Odoo container '%s' is not running (start the instance first)", inst.ContainerName)
+	}
+	return nil
+}
+
+// NeutralizeDatabase runs `odoo neutralize` on dbName so it is safe for dev/staging environments
+// (disables crons, mail servers, payment providers, and enables the neutralized banner).
+func (m *Manager) NeutralizeDatabase(ctx context.Context, inst models.OdooInstance, dbName string) error {
+	dbName = strings.TrimSpace(dbName)
+	if !validDBName.MatchString(dbName) {
+		return fmt.Errorf("invalid database name '%s'", dbName)
+	}
+	if err := m.EnsureOdooRunning(ctx, inst); err != nil {
+		return fmt.Errorf("cannot neutralize database '%s': %w", dbName, err)
+	}
+	out, code, err := m.docker.Exec(ctx, inst.ContainerName, []string{
+		"odoo", "neutralize", "-c", "/etc/odoo/odoo.conf", "-d", dbName,
+	}, nil)
+	if err != nil {
+		return err
+	}
+	if code != 0 {
+		return fmt.Errorf("odoo neutralize failed (exit %d): %s", code, strings.TrimSpace(out))
 	}
 	return nil
 }

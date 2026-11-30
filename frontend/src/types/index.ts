@@ -232,6 +232,7 @@ export interface BackupJob {
   etaSeconds?: number
   logs?: string[]
   scheduleId?: string
+  neutralize?: boolean
   createdAt: string
   startedAt?: string
   finishedAt?: string

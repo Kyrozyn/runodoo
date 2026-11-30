@@ -309,6 +309,7 @@ export const api = {
       lang?: string
       countryCode?: string
       demo?: boolean
+      neutralize?: boolean
     }
   ) =>
     request<{ ok: boolean }>(`/api/instances/${instanceId}/databases`, {
@@ -369,21 +370,23 @@ export const api = {
   getBackupJob: (id: string) => request<BackupJob>(`/api/backup-jobs/${encodeURIComponent(id)}`),
   clearBackupJobs: () => request<{ ok: boolean }>('/api/backup-jobs', { method: 'DELETE' }),
   downloadBackupUrl: (id: string) => `/api/backups/${id}/download?token=${encodeURIComponent(getToken() || '')}`,
-  restoreBackup: (id: string, instanceId: string, targetDbName: string) =>
+  restoreBackup: (id: string, instanceId: string, targetDbName: string, neutralize = false) =>
     request<BackupJob>(`/api/backups/${id}/restore`, {
       method: 'POST',
-      body: JSON.stringify({ instanceId, targetDbName }),
+      body: JSON.stringify({ instanceId, targetDbName, neutralize }),
     }),
   uploadRestoreBackup: (
     instanceId: string,
     targetDbName: string,
     file: File,
-    onProgress?: (p: { loaded: number; total: number; pct: number; speedBps: number; etaSeconds: number }) => void
+    onProgress?: (p: { loaded: number; total: number; pct: number; speedBps: number; etaSeconds: number }) => void,
+    neutralize = false
   ) =>
     new Promise<BackupJob>((resolve, reject) => {
       const fd = new FormData()
       fd.append('instanceId', instanceId)
       fd.append('targetDbName', targetDbName)
+      fd.append('neutralize', neutralize ? 'true' : 'false')
       fd.append('file', file)
 
       const xhr = new XMLHttpRequest()
