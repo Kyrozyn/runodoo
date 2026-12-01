@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import { ArrowRight, Copy, Database, Download, Loader2, Plus, RefreshCw, Server, ShieldAlert, Trash2 } from 'lucide-react'
 import { api } from '../api/client'
-import type { DatabaseInfo, OdooInstance } from '../types'
+import type { BackupJob, DatabaseInfo, OdooInstance } from '../types'
 import { Modal, StatusBadge } from '../components/UI'
 import { CreateDatabaseModal } from '../components/CreateDatabaseModal'
 import { DatabaseInstanceDetail } from './DatabaseInstanceDetail'
@@ -29,14 +29,25 @@ export function Databases({ notify }: { notify: (msg: string, type?: 'success' |
   const [showCreate, setShowCreate] = useState(false)
   const [dupTarget, setDupTarget] = useState<{ instId: string; src: string } | null>(null)
   const [dupNewName, setDupNewName] = useState('')
+  const [dupJobs, setDupJobs] = useState<BackupJob[]>([])
   const [busyKey, setBusyKey] = useState<string | null>(null)
 
   const load = async () => {
     setLoading(true)
     try {
-      const [dbList, instList] = await Promise.all([api.listAllDatabases(), api.listInstances()])
+      const [dbList, instList, jobList] = await Promise.all([
+        api.listAllDatabases(),
+        api.listInstances(),
+        api.listBackupJobs().catch(() => [] as BackupJob[]),
+      ])
       setDbs(Array.isArray(dbList) ? dbList : [])
       setInstances(Array.isArray(instList) ? instList : [])
+      const activeDups = (Array.isArray(jobList) ? jobList : []).filter(
+        (j) =>
+          (j.type === 'duplicate' || j.type === 'neutralize') &&
+          (j.status === 'queued' || j.status === 'running')
+      )
+      setDupJobs(activeDups)
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Failed loading databases', 'error')
     } finally {
@@ -47,6 +58,45 @@ export function Databases({ notify }: { notify: (msg: string, type?: 'success' |
   useEffect(() => {
     load()
   }, [])
+
+  useEffect(() => {
+    if (dupJobs.length === 0) return
+    const timer = setInterval(async () => {
+      try {
+        const updated = await Promise.all(dupJobs.map((j) => api.getBackupJob(j.id).catch(() => j)))
+        const stillActive: BackupJob[] = []
+        let finishedAny = false
+        for (const j of updated) {
+          if (j.status === 'completed') {
+            finishedAny = true
+            notify(
+              j.type === 'neutralize'
+                ? `Database "${j.dbName}" neutralized!`
+                : `Duplicated "${j.sourceDb}" -> "${j.dbName}"!`
+            )
+          } else if (j.status === 'failed') {
+            finishedAny = true
+            notify(
+              j.error ||
+                (j.type === 'neutralize'
+                  ? `Neutralize "${j.dbName}" failed`
+                  : `Duplicate "${j.sourceDb}" -> "${j.dbName}" failed`),
+              'error'
+            )
+          } else {
+            stillActive.push(j)
+          }
+        }
+        setDupJobs(stillActive)
+        if (finishedAny) {
+          load()
+        }
+      } catch {
+        // ignore transient polling errors
+      }
+    }, 2000)
+    return () => clearInterval(timer)
+  }, [dupJobs.map((j) => j.id).join(',')])
 
   const selectedInstance = selectedInstId ? instances.find((i) => i.id === selectedInstId) : null
   if (selectedInstance) {
@@ -65,11 +115,11 @@ export function Databases({ notify }: { notify: (msg: string, type?: 'success' |
     if (!dupTarget) return
     setBusyKey('duplicate')
     try {
-      await api.duplicateDatabase(dupTarget.instId, dupTarget.src, dupNewName.trim())
-      notify(`Duplicated "${dupTarget.src}" -> "${dupNewName.trim()}"!`)
+      const job = await api.duplicateDatabase(dupTarget.instId, dupTarget.src, dupNewName.trim())
+      notify(`Duplicate queued: "${dupTarget.src}" -> "${dupNewName.trim()}" (running in background)`)
+      setDupJobs((prev) => [...prev.filter((j) => j.id !== job.id), job])
       setDupTarget(null)
       setDupNewName('')
-      load()
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Duplicate failed', 'error')
     } finally {
@@ -100,6 +150,33 @@ export function Databases({ notify }: { notify: (msg: string, type?: 'success' |
           </button>
         </div>
       </div>
+
+      {dupJobs.length > 0 && (
+        <div className="space-y-2">
+          {dupJobs.map((j) => (
+            <div
+              key={j.id}
+              className="flex items-center justify-between gap-3 rounded-xl border border-purple-200 bg-purple-50/70 px-4 py-3 text-xs text-[#5c3c54]"
+            >
+              <div className="flex items-center gap-2.5">
+                <Loader2 className="h-4 w-4 animate-spin shrink-0 text-[#714B67]" />
+                <div>
+                  <span className="font-semibold">
+                    {j.type === 'neutralize'
+                      ? `Neutralizing ${j.dbName}`
+                      : `Duplicating ${j.sourceDb} → ${j.dbName}`}
+                  </span>
+                  <span className="ml-2 text-slate-600">({j.instanceName})</span>
+                  <div className="text-[11px] text-slate-600">{j.step || j.status}</div>
+                </div>
+              </div>
+              <span className="rounded-full bg-white px-2.5 py-0.5 text-[11px] font-medium uppercase text-[#714B67] border border-purple-200">
+                {j.status}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
 
       {/* 2 Tabs: All Databases & By Instance */}
       <div className="flex gap-1 border-b border-slate-200">
@@ -210,8 +287,9 @@ export function Databases({ notify }: { notify: (msg: string, type?: 'success' |
                       if (!confirm(`Neutralize database "${db.name}"? Ini akan menonaktifkan cron, mail server, dan payment providers untuk environment dev/staging.`)) return
                       setBusyKey(`neutralize:${db.name}`)
                       try {
-                        await api.neutralizeDatabase(db.instanceId!, db.name)
-                        notify(`Database "${db.name}" neutralized!`)
+                        const job = await api.neutralizeDatabase(db.instanceId!, db.name)
+                        notify(`Neutralize queued for "${db.name}" (running in background)`)
+                        setDupJobs((prev) => [...prev.filter((j) => j.id !== job.id), job])
                       } catch (err) {
                         notify(err instanceof Error ? err.message : 'Neutralize failed', 'error')
                       } finally {

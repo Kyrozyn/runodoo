@@ -392,17 +392,34 @@ func (m *Manager) CreateDatabase(ctx context.Context, inst models.OdooInstance, 
 
 // DuplicateDatabase clones an existing database and its Odoo filestore.
 func (m *Manager) DuplicateDatabase(ctx context.Context, inst models.OdooInstance, srcDB, dstDB string) error {
+	return m.DuplicateDatabaseWithStep(ctx, inst, srcDB, dstDB, nil)
+}
+
+// DuplicateDatabaseWithStep clones an existing database and its Odoo filestore while reporting progress steps.
+func (m *Manager) DuplicateDatabaseWithStep(ctx context.Context, inst models.OdooInstance, srcDB, dstDB string, onStep func(string)) error {
+	srcDB = strings.TrimSpace(srcDB)
+	dstDB = strings.TrimSpace(dstDB)
 	if !validDBName.MatchString(srcDB) || !validDBName.MatchString(dstDB) {
 		return fmt.Errorf("invalid database name")
+	}
+	if srcDB == dstDB {
+		return fmt.Errorf("target database name must be different from source database")
+	}
+	step := func(msg string) {
+		if onStep != nil {
+			onStep(msg)
+		}
 	}
 	pgUser, pgPass := m.adminCredsForInstance(inst)
 
 	// Terminate active connections on source DB so WITH TEMPLATE succeeds
+	step(fmt.Sprintf("Terminating active connections on '%s'...", srcDB))
 	termSQL := fmt.Sprintf(`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '%s' AND pid <> pg_backend_pid();`, escapeSQL(srcDB))
 	_, _, _ = m.docker.Exec(ctx, inst.DBContainerName, []string{
 		"psql", "-U", pgUser, "-d", "postgres", "-c", termSQL,
 	}, []string{"PGPASSWORD=" + pgPass})
 
+	step(fmt.Sprintf("Cloning database '%s' to '%s'...", srcDB, dstDB))
 	dupSQL := fmt.Sprintf(`CREATE DATABASE "%s" WITH TEMPLATE "%s" OWNER "%s";`, dstDB, srcDB, inst.DBUser)
 	out, code, err := m.docker.Exec(ctx, inst.DBContainerName, []string{
 		"psql", "-U", pgUser, "-d", "postgres", "-v", "ON_ERROR_STOP=1", "-c", dupSQL,
@@ -418,7 +435,10 @@ func (m *Manager) DuplicateDatabase(ctx context.Context, inst models.OdooInstanc
 	srcFS := filepath.Join(m.cfg.InstancesDir(), inst.Name, "data", "filestore", srcDB)
 	dstFS := filepath.Join(m.cfg.InstancesDir(), inst.Name, "data", "filestore", dstDB)
 	if _, err := os.Stat(srcFS); err == nil {
-		_ = copyDir(srcFS, dstFS)
+		step("Copying Odoo filestore...")
+		if err := copyDir(srcFS, dstFS); err != nil {
+			return fmt.Errorf("database cloned, but copying filestore failed: %w", err)
+		}
 	}
 	return nil
 }

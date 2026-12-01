@@ -208,6 +208,61 @@ func (m *Manager) EnqueueRestore(inst models.OdooInstance, zipPath, targetDBName
 	return &job, nil
 }
 
+// EnqueueNeutralize adds an asynchronous database neutralization job to the FIFO queue and returns immediately.
+func (m *Manager) EnqueueNeutralize(inst models.OdooInstance, dbName string) (*models.BackupJob, error) {
+	dbName = strings.TrimSpace(dbName)
+	if dbName == "" {
+		return nil, fmt.Errorf("database name is required")
+	}
+	checkCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := m.db.EnsureOdooRunning(checkCtx, inst); err != nil {
+		return nil, fmt.Errorf("cannot queue neutralization: %w", err)
+	}
+	job := models.BackupJob{
+		ID:           randomID(),
+		Type:         models.BackupJobNeutralize,
+		Source:       "neutralize",
+		Status:       models.BackupJobQueued,
+		InstanceID:   inst.ID,
+		InstanceName: inst.Name,
+		DBName:       dbName,
+		Neutralize:   true,
+		Step:         "Queued",
+		CreatedAt:    time.Now(),
+	}
+	if err := m.enqueueJob(job); err != nil {
+		return nil, err
+	}
+	return &job, nil
+}
+func (m *Manager) EnqueueDuplicate(inst models.OdooInstance, srcDB, dstDB string) (*models.BackupJob, error) {
+	srcDB = strings.TrimSpace(srcDB)
+	dstDB = strings.TrimSpace(dstDB)
+	if srcDB == "" || dstDB == "" {
+		return nil, fmt.Errorf("source and target database names are required")
+	}
+	if srcDB == dstDB {
+		return nil, fmt.Errorf("target database name must be different from source database")
+	}
+	job := models.BackupJob{
+		ID:           randomID(),
+		Type:         models.BackupJobDuplicate,
+		Source:       "duplicate",
+		Status:       models.BackupJobQueued,
+		InstanceID:   inst.ID,
+		InstanceName: inst.Name,
+		DBName:       dstDB,
+		SourceDB:     srcDB,
+		Step:         "Queued",
+		CreatedAt:    time.Now(),
+	}
+	if err := m.enqueueJob(job); err != nil {
+		return nil, err
+	}
+	return &job, nil
+}
+
 // ClearFinishedJobs removes completed and failed jobs from state.
 func (m *Manager) ClearFinishedJobs() error {
 	return m.store.Update(func(s *models.State) error {
@@ -383,6 +438,55 @@ func (m *Manager) executeJob(jobID string) {
 				j.ProcessedBytes = j.TotalBytes
 			}
 			j.EtaSeconds = 0
+			j.FinishedAt = &finished
+		})
+
+	case models.BackupJobDuplicate:
+		setStep(fmt.Sprintf("Cloning '%s' to '%s'...", job.SourceDB, job.DBName))
+		err := m.db.DuplicateDatabaseWithStep(ctx, inst, job.SourceDB, job.DBName, func(msg string) {
+			_ = m.updateJob(jobID, func(j *models.BackupJob) {
+				j.Step = msg
+				j.Logs = append(j.Logs, msg)
+			})
+		})
+		finished := time.Now()
+		if err != nil {
+			_ = m.updateJob(jobID, func(j *models.BackupJob) {
+				j.Status = models.BackupJobFailed
+				j.Error = err.Error()
+				j.Step = "Failed"
+				j.Logs = append(j.Logs, "ERROR: "+err.Error())
+				j.FinishedAt = &finished
+			})
+			return
+		}
+		_ = m.updateJob(jobID, func(j *models.BackupJob) {
+			j.Status = models.BackupJobCompleted
+			j.Step = "Completed"
+			j.ProgressPct = 100
+			j.Logs = append(j.Logs, "Duplicate completed successfully.")
+			j.FinishedAt = &finished
+		})
+
+	case models.BackupJobNeutralize:
+		setStep(fmt.Sprintf("Neutralizing database '%s'...", job.DBName))
+		err := m.db.NeutralizeDatabase(ctx, inst, job.DBName)
+		finished := time.Now()
+		if err != nil {
+			_ = m.updateJob(jobID, func(j *models.BackupJob) {
+				j.Status = models.BackupJobFailed
+				j.Error = err.Error()
+				j.Step = "Failed"
+				j.Logs = append(j.Logs, "ERROR: "+err.Error())
+				j.FinishedAt = &finished
+			})
+			return
+		}
+		_ = m.updateJob(jobID, func(j *models.BackupJob) {
+			j.Status = models.BackupJobCompleted
+			j.Step = "Completed"
+			j.ProgressPct = 100
+			j.Logs = append(j.Logs, "Database neutralized successfully.")
 			j.FinishedAt = &finished
 		})
 	}

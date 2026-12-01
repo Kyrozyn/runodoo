@@ -317,7 +317,7 @@ export const api = {
       body: JSON.stringify(payload),
     }),
   duplicateDatabase: (instanceId: string, sourceName: string, targetName: string) =>
-    request<{ ok: boolean }>(`/api/instances/${instanceId}/databases/duplicate`, {
+    request<BackupJob>(`/api/instances/${instanceId}/databases/duplicate`, {
       method: 'POST',
       body: JSON.stringify({ sourceName, targetName }),
     }),
@@ -326,7 +326,7 @@ export const api = {
       method: 'DELETE',
     }),
   neutralizeDatabase: (instanceId: string, dbName: string) =>
-    request<{ ok: boolean }>(`/api/instances/${instanceId}/databases/${encodeURIComponent(dbName)}/neutralize`, {
+    request<BackupJob>(`/api/instances/${instanceId}/databases/${encodeURIComponent(dbName)}/neutralize`, {
       method: 'POST',
     }),
   getPostgresMetrics: (instanceId: string) =>

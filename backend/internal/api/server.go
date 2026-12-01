@@ -775,7 +775,8 @@ func (s *Server) ensureNoPendingNeutralizeRestore(ctx context.Context, container
 	st := s.store.Get()
 	var resolvedName string
 	for _, j := range st.BackupJobs {
-		if j.Type != models.BackupJobRestore || !j.Neutralize {
+		needsOdoo := (j.Type == models.BackupJobRestore && j.Neutralize) || j.Type == models.BackupJobNeutralize
+		if !needsOdoo {
 			continue
 		}
 		if j.Status != models.BackupJobQueued && j.Status != models.BackupJobRunning {
@@ -1259,11 +1260,12 @@ func (s *Server) handleDuplicateDatabase(w http.ResponseWriter, r *http.Request)
 		writeErr(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	if err := s.db.DuplicateDatabase(r.Context(), inst, body.SourceName, body.TargetName); err != nil {
+	job, err := s.backup.EnqueueDuplicate(inst, body.SourceName, body.TargetName)
+	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusCreated, map[string]any{"ok": true})
+	writeJSON(w, http.StatusAccepted, job)
 }
 
 func (s *Server) handleDropDatabase(w http.ResponseWriter, r *http.Request) {
@@ -1371,11 +1373,12 @@ func (s *Server) handleNeutralizeDatabase(w http.ResponseWriter, r *http.Request
 		return
 	}
 	dbName := r.PathValue("dbName")
-	if err := s.db.NeutralizeDatabase(r.Context(), inst, dbName); err != nil {
+	job, err := s.backup.EnqueueNeutralize(inst, dbName)
+	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	writeJSON(w, http.StatusAccepted, job)
 }
 
 // --- Addons ---

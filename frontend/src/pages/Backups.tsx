@@ -262,7 +262,10 @@ export function Backups({
                     {j.type}
                   </span>
                   <span>
-                    {j.instanceName} / <span className="font-semibold">{j.dbName}</span>
+                    {j.instanceName} /{' '}
+                    <span className="font-semibold">
+                      {j.sourceDb ? `${j.sourceDb} → ${j.dbName}` : j.dbName}
+                    </span>
                   </span>
                   <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-normal text-slate-600">
                     {j.source}

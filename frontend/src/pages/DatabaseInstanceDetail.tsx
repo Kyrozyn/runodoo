@@ -21,7 +21,7 @@ import {
   Zap,
 } from 'lucide-react'
 import { api } from '../api/client'
-import type { DatabaseInfo, OdooInstance, PostgresMetrics, PostgresSetting } from '../types'
+import type { BackupJob, DatabaseInfo, OdooInstance, PostgresMetrics, PostgresSetting } from '../types'
 import { Modal, StatusBadge } from '../components/UI'
 import { CreateDatabaseModal } from '../components/CreateDatabaseModal'
 
@@ -46,19 +46,29 @@ export function DatabaseInstanceDetail({
   const [showCreate, setShowCreate] = useState(false)
   const [dupTarget, setDupTarget] = useState<string | null>(null)
   const [dupNewName, setDupNewName] = useState('')
+  const [dupJobs, setDupJobs] = useState<BackupJob[]>([])
 
   const loadAll = async () => {
     setLoading(true)
     try {
-      const [mRes, dbRes, cfgRes] = await Promise.all([
+      const [mRes, dbRes, cfgRes, jobRes] = await Promise.all([
         api.getPostgresMetrics(instance.id),
         api.listInstanceDatabases(instance.id),
         api.getPostgresConfig(instance.id),
+        api.listBackupJobs().catch(() => [] as BackupJob[]),
       ])
       setMetrics(mRes)
       setDbs(Array.isArray(dbRes) ? dbRes : [])
       const safeCfg = Array.isArray(cfgRes) ? cfgRes : []
       setSettings(safeCfg)
+      setDupJobs(
+        (Array.isArray(jobRes) ? jobRes : []).filter(
+          (j) =>
+            j.instanceId === instance.id &&
+            (j.type === 'duplicate' || j.type === 'neutralize') &&
+            (j.status === 'queued' || j.status === 'running')
+        )
+      )
       const initial: Record<string, string> = {}
       for (const s of safeCfg) {
         initial[s.name] = s.setting
@@ -74,6 +84,46 @@ export function DatabaseInstanceDetail({
   useEffect(() => {
     loadAll()
   }, [instance.id])
+
+  useEffect(() => {
+    if (dupJobs.length === 0) return
+    const timer = setInterval(async () => {
+      try {
+        const updated = await Promise.all(dupJobs.map((j) => api.getBackupJob(j.id).catch(() => j)))
+        const stillActive: BackupJob[] = []
+        let finishedAny = false
+        for (const j of updated) {
+          if (j.status === 'completed') {
+            finishedAny = true
+            notify(
+              j.type === 'neutralize'
+                ? `Database "${j.dbName}" neutralized!`
+                : `Duplicated "${j.sourceDb}" -> "${j.dbName}"!`
+            )
+          } else if (j.status === 'failed') {
+            finishedAny = true
+            notify(
+              j.error ||
+                (j.type === 'neutralize'
+                  ? `Neutralize "${j.dbName}" failed`
+                  : `Duplicate "${j.sourceDb}" -> "${j.dbName}" failed`),
+              'error'
+            )
+          } else {
+            stillActive.push(j)
+          }
+        }
+        setDupJobs(stillActive)
+        if (finishedAny) {
+          await loadAll()
+          onChanged()
+        }
+      } catch {
+        // ignore transient polling errors
+      }
+    }, 2000)
+    return () => clearInterval(timer)
+  }, [dupJobs.map((j) => j.id).join(',')])
 
   useAutoRefresh(
     async () => {
@@ -158,12 +208,11 @@ export function DatabaseInstanceDetail({
     if (!dupTarget) return
     setBusyAction('duplicate')
     try {
-      await api.duplicateDatabase(instance.id, dupTarget, dupNewName.trim())
-      notify(`Duplicated "${dupTarget}" -> "${dupNewName.trim()}"!`)
+      const job = await api.duplicateDatabase(instance.id, dupTarget, dupNewName.trim())
+      notify(`Duplicate queued: "${dupTarget}" -> "${dupNewName.trim()}" (running in background)`)
+      setDupJobs((prev) => [...prev.filter((j) => j.id !== job.id), job])
       setDupTarget(null)
       setDupNewName('')
-      await loadAll()
-      onChanged()
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Duplicate failed', 'error')
     } finally {
@@ -308,6 +357,32 @@ export function DatabaseInstanceDetail({
         </div>
       </div>
 
+      {dupJobs.length > 0 && (
+        <div className="space-y-2">
+          {dupJobs.map((j) => (
+            <div
+              key={j.id}
+              className="flex items-center justify-between gap-3 rounded-xl border border-purple-200 bg-purple-50/70 px-4 py-3 text-xs text-[#5c3c54]"
+            >
+              <div className="flex items-center gap-2.5">
+                <Loader2 className="h-4 w-4 animate-spin shrink-0 text-[#714B67]" />
+                <div>
+                  <span className="font-semibold">
+                    {j.type === 'neutralize'
+                      ? `Neutralizing ${j.dbName}`
+                      : `Duplicating ${j.sourceDb} → ${j.dbName}`}
+                  </span>
+                  <div className="text-[11px] text-slate-600">{j.step || j.status}</div>
+                </div>
+              </div>
+              <span className="rounded-full bg-white px-2.5 py-0.5 text-[11px] font-medium uppercase text-[#714B67] border border-purple-200">
+                {j.status}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+
       {/* Databases in Instance (Card Grid) */}
       <div className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -422,8 +497,9 @@ export function DatabaseInstanceDetail({
                     if (!confirm(`Neutralize database "${db.name}"? Ini akan menonaktifkan cron, mail server, dan payment providers untuk environment dev/staging.`)) return
                     setBusyAction(`neutralize:${db.name}`)
                     try {
-                      await api.neutralizeDatabase(instance.id, db.name)
-                      notify(`Database "${db.name}" neutralized!`)
+                      const job = await api.neutralizeDatabase(instance.id, db.name)
+                      notify(`Neutralize queued for "${db.name}" (running in background)`)
+                      setDupJobs((prev) => [...prev.filter((j) => j.id !== job.id), job])
                     } catch (err) {
                       notify(err instanceof Error ? err.message : 'Neutralize failed', 'error')
                     } finally {

@@ -1319,8 +1319,22 @@ export function InstanceDetail({
                           if (!confirm(`Neutralize database "${db.name}"? Ini akan menonaktifkan cron, mail server, dan payment providers untuk environment dev/staging.`)) return
                           setBusyAction(`neutralize:${db.name}`)
                           try {
-                            await api.neutralizeDatabase(inst.id, db.name)
-                            notify(`Database "${db.name}" neutralized!`)
+                            const job = await api.neutralizeDatabase(inst.id, db.name)
+                            notify(`Neutralize queued for "${db.name}" (running in background)`)
+                            const timer = setInterval(async () => {
+                              try {
+                                const j = await api.getBackupJob(job.id)
+                                if (j.status === 'completed') {
+                                  clearInterval(timer)
+                                  notify(`Database "${db.name}" neutralized!`)
+                                } else if (j.status === 'failed') {
+                                  clearInterval(timer)
+                                  notify(j.error || `Neutralize "${db.name}" failed`, 'error')
+                                }
+                              } catch {
+                                clearInterval(timer)
+                              }
+                            }, 2000)
                           } catch (err) {
                             notify(err instanceof Error ? err.message : 'Neutralize failed', 'error')
                           } finally {

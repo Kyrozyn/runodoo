@@ -172,8 +172,10 @@ type BackupSchedule struct {
 type BackupJobType string
 
 const (
-	BackupJobCreate  BackupJobType = "backup"
-	BackupJobRestore BackupJobType = "restore"
+	BackupJobCreate     BackupJobType = "backup"
+	BackupJobRestore    BackupJobType = "restore"
+	BackupJobDuplicate  BackupJobType = "duplicate"
+	BackupJobNeutralize BackupJobType = "neutralize"
 )
 
 type BackupJobStatus string
@@ -194,6 +196,7 @@ type BackupJob struct {
 	InstanceID   string          `json:"instanceId"`
 	InstanceName string          `json:"instanceName"`
 	DBName       string          `json:"dbName"`
+	SourceDB     string          `json:"sourceDb,omitempty"`
 	BackupID     string          `json:"backupId,omitempty"`
 	FileName     string          `json:"fileName,omitempty"`
 	Step             string          `json:"step,omitempty"`

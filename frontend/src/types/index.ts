@@ -215,12 +215,13 @@ export interface BackupSchedule {
 
 export interface BackupJob {
   id: string
-  type: 'backup' | 'restore'
+  type: 'backup' | 'restore' | 'duplicate' | 'neutralize'
   source: string
   status: 'queued' | 'running' | 'completed' | 'failed'
   instanceId: string
   instanceName: string
   dbName: string
+  sourceDb?: string
   backupId?: string
   fileName?: string
   step?: string
