@@ -87,22 +87,47 @@ if [ "${#NEW_PASS}" -lt 10 ]; then
     exit 1
 fi
 
+cleanup() {
+    if [ "$WAS_RUNNING" = true ]; then
+        echo "Starting ${CONTAINER_NAME} container..."
+        $DOCKER_CMD start "$CONTAINER_NAME" >/dev/null 2>&1 || true
+    fi
+}
+trap cleanup EXIT
+
 if [ "$WAS_RUNNING" = true ]; then
     echo "Stopping ${CONTAINER_NAME} container..."
     $DOCKER_CMD stop "$CONTAINER_NAME" >/dev/null
 fi
 
 echo "Updating admin password in ${DATA_DIR}/config/state.json..."
-$DOCKER_CMD run --rm \
-    -v "${DATA_DIR}:/var/runodoo" \
-    -e "RUNODOO_DATA_DIR=/var/runodoo" \
-    -e "RUNODOO_RESET_PASSWORD=${NEW_PASS}" \
-    -e "RUNODOO_RESET_DISABLE_2FA=${DISABLE_2FA}" \
-    "${IMAGE_NAME}"
-
-if [ "$WAS_RUNNING" = true ]; then
-    echo "Starting ${CONTAINER_NAME} container..."
-    $DOCKER_CMD start "$CONTAINER_NAME" >/dev/null
+if $DOCKER_CMD run --rm --entrypoint sh "${IMAGE_NAME}" -c "grep -q RUNODOO_RESET_PASSWORD /app/runodoo" >/dev/null 2>&1; then
+    $DOCKER_CMD run --rm \
+        -v "${DATA_DIR}:/var/runodoo" \
+        -e "RUNODOO_DATA_DIR=/var/runodoo" \
+        -e "RUNODOO_RESET_PASSWORD=${NEW_PASS}" \
+        -e "RUNODOO_RESET_DISABLE_2FA=${DISABLE_2FA}" \
+        "${IMAGE_NAME}"
+else
+    echo "Using Alpine helper to update state.json..."
+    $DOCKER_CMD run --rm --entrypoint sh \
+        -v "${DATA_DIR}:/var/runodoo" \
+        -e "NEW_PASS=${NEW_PASS}" \
+        -e "DISABLE_2FA=${DISABLE_2FA}" \
+        alpine:3.21 -c '
+            set -e
+            apk add --no-cache apache2-utils jq >/dev/null
+            HASH=$(htpasswd -nbBC 10 "" "$NEW_PASS" | cut -d: -f2 | sed "s/^\$2y\$/\$2a\$/")
+            TMP=/var/runodoo/config/state.json.tmp
+            jq --arg h "$HASH" --arg d2fa "$DISABLE_2FA" '\''
+              .settings.passwordHash = $h |
+              .settings.passwordChanged = true |
+              .settings.tokenVersion = ((.settings.tokenVersion // 1) + 1) |
+              if $d2fa == "true" then .settings.totpEnabled = false | .settings.totpSecret = "" else . end
+            '\'' /var/runodoo/config/state.json > "$TMP"
+            chmod 600 "$TMP"
+            mv "$TMP" /var/runodoo/config/state.json
+        '
 fi
 
 echo ""
