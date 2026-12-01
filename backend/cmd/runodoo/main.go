@@ -16,6 +16,7 @@ import (
 	"github.com/runodoo/runodoo/internal/config"
 	"github.com/runodoo/runodoo/internal/database"
 	"github.com/runodoo/runodoo/internal/docker"
+	"github.com/runodoo/runodoo/internal/models"
 	"github.com/runodoo/runodoo/internal/monitoring"
 	"github.com/runodoo/runodoo/internal/odoo"
 	"github.com/runodoo/runodoo/internal/pgadmin"
@@ -46,6 +47,24 @@ func main() {
 	st, err := store.New(cfg.StateFile(), cfg.DefaultPassword, cfg.SharedPGName)
 	if err != nil {
 		log.Fatalf("failed to initialize state store: %v", err)
+	}
+
+	if newPass := os.Getenv("RUNODOO_RESET_PASSWORD"); newPass != "" {
+		authMgr := auth.NewManager(st)
+		if err := authMgr.ChangePassword(newPass); err != nil {
+			log.Fatalf("failed to reset password: %v", err)
+		}
+		if os.Getenv("RUNODOO_RESET_DISABLE_2FA") == "true" {
+			if err := st.Update(func(s *models.State) error {
+				s.Settings.TOTPEnabled = false
+				s.Settings.TOTPSecret = ""
+				return nil
+			}); err != nil {
+				log.Fatalf("failed to disable 2FA: %v", err)
+			}
+		}
+		log.Printf("RunOdoo admin password reset successfully.")
+		return
 	}
 
 	dc := docker.NewClient(cfg.DockerSocket)
