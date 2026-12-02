@@ -7,6 +7,7 @@ import type {
   ContainerStats,
   ContainerSummary,
   ContainerLimits,
+  DBMode,
   DatabaseInfo,
   DeployProgress,
   DiskBenchmark,
@@ -556,4 +557,9 @@ export const api = {
       `/api/instances/${instanceId}/pgadmin?removeData=${removeData ? 'true' : 'false'}`,
       { method: 'DELETE' }
     ),
+  configureDatabaseServer: (instanceId: string, payload: { targetMode: DBMode }) =>
+    request<OdooInstance>(`/api/instances/${instanceId}/configure-db`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 }

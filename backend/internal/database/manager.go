@@ -184,6 +184,9 @@ func (m *Manager) CreateDedicatedPostgres(ctx context.Context, inst models.OdooI
 
 // ListInstanceDatabases lists all user databases owned by or belonging to an Odoo instance.
 func (m *Manager) ListInstanceDatabases(ctx context.Context, inst models.OdooInstance) ([]models.DatabaseInfo, error) {
+	if inst.DBMode == models.DBModeNone || inst.DBContainerName == "" {
+		return []models.DatabaseInfo{}, nil
+	}
 	pgUser, pgPass := m.adminCredsForInstance(inst)
 	query := `SELECT d.datname, pg_catalog.pg_get_userbyid(d.datdba), pg_database_size(d.datname), pg_size_pretty(pg_database_size(d.datname))
 FROM pg_database d

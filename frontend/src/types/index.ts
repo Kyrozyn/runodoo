@@ -7,7 +7,7 @@ export interface OdooVersionInfo {
   status: string
 }
 
-export type DBMode = 'shared' | 'dedicated'
+export type DBMode = 'shared' | 'dedicated' | 'none'
 
 export interface DomainConfig {
   domain: string

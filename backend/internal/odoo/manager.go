@@ -122,8 +122,8 @@ func (m *Manager) CreateInstance(ctx context.Context, req CreateInstanceRequest)
 	if dbMode == "" {
 		dbMode = models.DBModeShared
 	}
-	if dbMode != models.DBModeShared && dbMode != models.DBModeDedicated {
-		return nil, fmt.Errorf("invalid dbMode '%s' (use 'shared' or 'dedicated')", dbMode)
+	if dbMode != models.DBModeShared && dbMode != models.DBModeDedicated && dbMode != models.DBModeNone {
+		return nil, fmt.Errorf("invalid dbMode '%s' (use 'shared', 'dedicated', or 'none')", dbMode)
 	}
 
 	httpPort := req.HTTPPort
@@ -142,8 +142,15 @@ func (m *Manager) CreateInstance(ctx context.Context, req CreateInstanceRequest)
 
 	st := m.store.Get()
 	dbContainer := st.SharedPostgres.ContainerName
+	dbHost := dbContainer
+	dbPort := 5432
 	if dbMode == models.DBModeDedicated {
 		dbContainer = "runodoo-pg-" + name
+		dbHost = dbContainer
+	} else if dbMode == models.DBModeNone {
+		dbContainer = ""
+		dbHost = ""
+		dbPort = 0
 	}
 
 	sysInfo := system.CollectSystemInfo(m.cfg.DataDir, m.cfg.Port, true, "")
@@ -180,8 +187,8 @@ func (m *Manager) CreateInstance(ctx context.Context, req CreateInstanceRequest)
 		UseRootSubdomain: req.UseRootSubdomain,
 		DBMode:           dbMode,
 		DBContainerName:  dbContainer,
-		DBHost:           dbContainer,
-		DBPort:           5432,
+		DBHost:           dbHost,
+		DBPort:           dbPort,
 		DBUser:           dbUser,
 		DBPassword:       dbPass,
 		DefaultDBName:    strings.TrimSpace(req.DefaultDBName),
@@ -218,8 +225,11 @@ func (m *Manager) runInitialDeploy(inst models.OdooInstance) {
 		return
 	}
 
-	// 2. Provision PostgreSQL (shared role or dedicated container)
-	if inst.DBMode == models.DBModeShared {
+	// 2. Provision PostgreSQL (shared role, dedicated container, or none)
+	if inst.DBMode == models.DBModeNone {
+		m.tracker.Step(inst.ID, "Skipping PostgreSQL setup (configure later in Databases tab)...", 25)
+		m.tracker.Log(inst.ID, "No PostgreSQL configured yet; Odoo will wait for DB setup in Databases tab.")
+	} else if inst.DBMode == models.DBModeShared {
 		m.tracker.Step(inst.ID, fmt.Sprintf("Provisioning Shared PostgreSQL role '%s'...", inst.DBUser), 25)
 		if err := m.db.EnsureSharedRole(ctx, inst.DBUser, inst.DBPassword); err != nil {
 			m.tracker.Fail(inst.ID, fmt.Errorf("shared postgres setup failed: %w", err))
@@ -235,7 +245,7 @@ func (m *Manager) runInitialDeploy(inst models.OdooInstance) {
 		m.tracker.Log(inst.ID, fmt.Sprintf("Dedicated PostgreSQL ready (%s)", inst.DBContainerName))
 	}
 
-	if inst.DefaultDBName != "" {
+	if inst.DBMode != models.DBModeNone && inst.DefaultDBName != "" {
 		m.tracker.Log(inst.ID, fmt.Sprintf("Creating initial database '%s'...", inst.DefaultDBName))
 		if err := m.db.CreateDatabase(ctx, inst, inst.DefaultDBName); err != nil {
 			m.tracker.Log(inst.ID, fmt.Sprintf("Warning creating initial DB: %v", err))
@@ -1124,7 +1134,9 @@ func (m *Manager) enrichStatus(ctx context.Context, inst models.OdooInstance, se
 		}
 	}
 
-	if dbInsp, err := m.docker.InspectContainer(ctx, inst.DBContainerName); err == nil {
+	if inst.DBMode == models.DBModeNone {
+		res.DBStatus = "not_configured"
+	} else if dbInsp, err := m.docker.InspectContainer(ctx, inst.DBContainerName); err == nil {
 		res.DBStatus = dbInsp.State.Status
 		if inst.DBMode != models.DBModeShared {
 			liveDB := docker.ExtractLimits(dbInsp)
@@ -1218,10 +1230,6 @@ func (m *Manager) EffectiveConfOptions(inst models.OdooInstance) map[string]stri
 		"http_port":         "8069",
 		"gevent_port":       "8072",
 		"admin_passwd":      inst.AdminPassword,
-		"db_host":           inst.DBHost,
-		"db_port":           strconv.Itoa(inst.DBPort),
-		"db_user":           inst.DBUser,
-		"db_password":       inst.DBPassword,
 		"addons_path":       addonsPath,
 		"data_dir":          "/var/lib/odoo",
 		"proxy_mode":        "True",
@@ -1232,6 +1240,16 @@ func (m *Manager) EffectiveConfOptions(inst models.OdooInstance) map[string]stri
 		"limit_time_cpu":    strconv.Itoa(inst.Resources.LimitTimeCPU),
 		"limit_time_real":   strconv.Itoa(inst.Resources.LimitTimeReal),
 		"max_cron_threads":  strconv.Itoa(inst.Resources.MaxCronThreads),
+	}
+	if inst.DBMode != models.DBModeNone && inst.DBHost != "" {
+		opts["db_host"] = inst.DBHost
+		if inst.DBPort > 0 {
+			opts["db_port"] = strconv.Itoa(inst.DBPort)
+		} else {
+			opts["db_port"] = "5432"
+		}
+		opts["db_user"] = inst.DBUser
+		opts["db_password"] = inst.DBPassword
 	}
 	for k, v := range inst.ConfOptions {
 		cleanKey := strings.TrimSpace(k)
@@ -1304,10 +1322,13 @@ func (m *Manager) deployContainerWithProgress(ctx context.Context, inst models.O
 		ports["8069/tcp"] = strconv.Itoa(inst.HTTPPort)
 	}
 
-	env := []string{
-		"HOST=" + inst.DBHost,
-		"USER=" + inst.DBUser,
-		"PASSWORD=" + inst.DBPassword,
+	var env []string
+	if inst.DBMode != models.DBModeNone && inst.DBHost != "" {
+		env = append(env,
+			"HOST="+inst.DBHost,
+			"USER="+inst.DBUser,
+			"PASSWORD="+inst.DBPassword,
+		)
 	}
 	for k, v := range inst.EnvVars {
 		env = append(env, k+"="+v)
@@ -1344,6 +1365,14 @@ func (m *Manager) deployContainerWithProgress(ctx context.Context, inst models.O
 	}
 	m.tracker.Log(inst.ID, fmt.Sprintf("Container '%s' started successfully", inst.ContainerName))
 	return nil
+}
+
+// ApplyDBConfigAndRedeploy regenerates odoo.conf and recreates the Odoo container with updated DB settings.
+func (m *Manager) ApplyDBConfigAndRedeploy(ctx context.Context, inst models.OdooInstance) error {
+	if err := m.writeInstanceFiles(inst); err != nil {
+		return err
+	}
+	return m.deployContainerWithProgress(ctx, inst)
 }
 
 func hasDiskIOChanges(a, b models.ContainerLimits) bool {

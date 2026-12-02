@@ -33,6 +33,7 @@ type DBMode string
 const (
 	DBModeShared    DBMode = "shared"
 	DBModeDedicated DBMode = "dedicated"
+	DBModeNone      DBMode = "none"
 )
 
 // DomainConfig describes a custom domain attached to an Odoo instance.

@@ -184,8 +184,14 @@ export function Instances({
                 <span className="rounded-md bg-purple-50 px-2 py-0.5 font-medium text-[#714B67]">
                   Odoo {inst.version} Community
                 </span>
-                <span className="rounded-md bg-slate-100 px-2 py-0.5 text-slate-700">
-                  DB: {inst.dbMode}
+                <span
+                  className={`rounded-md px-2 py-0.5 font-medium ${
+                    inst.dbMode === 'none'
+                      ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                      : 'bg-slate-100 text-slate-700'
+                  }`}
+                >
+                  {inst.dbMode === 'none' ? 'DB: Not Configured' : `DB: ${inst.dbMode}`}
                 </span>
                 {inst.exposePort ? (
                   <span className="rounded-md bg-sky-50 px-2 py-0.5 text-sky-700">
@@ -344,6 +350,7 @@ export function Instances({
               >
                 <option value="shared">Shared PostgreSQL (Hemat RAM)</option>
                 <option value="dedicated">Dedicated PostgreSQL Container (Isolasi Penuh)</option>
+                <option value="none">None — Configure later in Databases tab</option>
               </select>
             </div>
             <div>

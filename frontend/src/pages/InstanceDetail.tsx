@@ -28,7 +28,7 @@ import {
   Upload,
 } from 'lucide-react'
 import { api, type CleanMissingDBResult, type CleanMissingMode, type PythonEnvInfo } from '../api/client'
-import type { AddonModule, AddonRepo, BackupJob, ContainerStats, DatabaseInfo, DeployProgress, DomainConfig, OdooInstance, PanelSettings } from '../types'
+import type { AddonModule, AddonRepo, BackupJob, ContainerStats, DBMode, DatabaseInfo, DeployProgress, DomainConfig, OdooInstance, PanelSettings } from '../types'
 import { formatBytes, Modal, StatusBadge } from '../components/UI'
 import { formatEta } from './BackupJobDetail'
 import { CreateDatabaseModal } from '../components/CreateDatabaseModal'
@@ -64,6 +64,7 @@ export function InstanceDetail({
   const [newDomain, setNewDomain] = useState('')
   const [showCreateDb, setShowCreateDb] = useState(false)
   const [showRestoreDb, setShowRestoreDb] = useState(false)
+  const [installDbMode, setInstallDbMode] = useState<DBMode>('shared')
   const [restoreDbName, setRestoreDbName] = useState('')
   const [restoreFile, setRestoreFile] = useState<File | null>(null)
   const [uploadProgress, setUploadProgress] = useState<{
@@ -1185,6 +1186,83 @@ export function InstanceDetail({
 
         {dbSubTab === 'manager' ? (
           <DatabaseManagerTab instance={inst} settings={settings} notify={notify} />
+        ) : inst.dbMode === 'none' ? (
+        <div className="rounded-xl border border-amber-200 bg-white p-6 space-y-5">
+          <div className="space-y-1">
+            <h3 className="text-base font-semibold text-slate-900">PostgreSQL Belum Terpasang / Terhubung</h3>
+            <p className="text-xs text-slate-500">
+              Instance Odoo ini dibuat tanpa database. Pilih mode PostgreSQL di bawah untuk menginstall &amp; menghubungkannya ke Odoo secara otomatis.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <label
+              className={`flex items-start gap-3 rounded-xl border p-4 cursor-pointer transition ${
+                installDbMode === 'shared'
+                  ? 'border-[#714B67] bg-purple-50/40'
+                  : 'border-slate-200 hover:bg-slate-50'
+              }`}
+            >
+              <input
+                type="radio"
+                name="installDbMode"
+                value="shared"
+                checked={installDbMode === 'shared'}
+                onChange={() => setInstallDbMode('shared')}
+                className="mt-0.5 accent-[#714B67]"
+              />
+              <div>
+                <div className="text-sm font-semibold text-slate-900">Shared PostgreSQL</div>
+                <div className="text-xs text-slate-500">Hemat RAM, memakai container PostgreSQL bersama di server lokal.</div>
+              </div>
+            </label>
+
+            <label
+              className={`flex items-start gap-3 rounded-xl border p-4 cursor-pointer transition ${
+                installDbMode === 'dedicated'
+                  ? 'border-[#714B67] bg-purple-50/40'
+                  : 'border-slate-200 hover:bg-slate-50'
+              }`}
+            >
+              <input
+                type="radio"
+                name="installDbMode"
+                value="dedicated"
+                checked={installDbMode === 'dedicated'}
+                onChange={() => setInstallDbMode('dedicated')}
+                className="mt-0.5 accent-[#714B67]"
+              />
+              <div>
+                <div className="text-sm font-semibold text-slate-900">Dedicated PostgreSQL</div>
+                <div className="text-xs text-slate-500">Container PostgreSQL terisolasi khusus untuk instance ini.</div>
+              </div>
+            </label>
+          </div>
+
+          <div className="flex justify-end">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={async () => {
+                setBusyAction('configure-db')
+                try {
+                  await api.configureDatabaseServer(inst.id, { targetMode: installDbMode })
+                  notify('PostgreSQL installed and connected to Odoo!')
+                  await loadInstance()
+                  setDbs(await api.listInstanceDatabases(inst.id))
+                } catch (err) {
+                  notify(err instanceof Error ? err.message : 'Failed installing PostgreSQL', 'error')
+                } finally {
+                  setBusyAction(null)
+                }
+              }}
+              className="inline-flex items-center gap-2 rounded-lg bg-[#714B67] px-4 py-2 text-sm font-semibold text-white hover:bg-[#5c3c54] disabled:opacity-60 cursor-pointer"
+            >
+              {busyAction === 'configure-db' && <Loader2 className="h-4 w-4 animate-spin" />}
+              {busyAction === 'configure-db' ? 'Installing & Connecting...' : 'Install & Connect PostgreSQL'}
+            </button>
+          </div>
+        </div>
         ) : (
         <>
         <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">

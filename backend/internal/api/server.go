@@ -142,6 +142,7 @@ func (s *Server) Routes() http.Handler {
 	protected.HandleFunc("PUT /api/instances/{id}/postgres/config", s.handleUpdatePostgresConfig)
 	protected.HandleFunc("POST /api/instances/{id}/postgres/restart", s.handleRestartPostgres)
 	protected.HandleFunc("POST /api/instances/{id}/postgres/maintenance", s.handlePostgresMaintenance)
+	protected.HandleFunc("POST /api/instances/{id}/configure-db", s.handleConfigureDB)
 
 	// Addons
 	protected.HandleFunc("GET /api/addons", s.handleListAddons)
@@ -1364,6 +1365,77 @@ func (s *Server) handlePostgresMaintenance(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "message": msg})
+}
+
+func (s *Server) handleConfigureDB(w http.ResponseWriter, r *http.Request) {
+	inst, ok := s.store.FindInstance(r.PathValue("id"))
+	if !ok {
+		writeErr(w, http.StatusNotFound, "instance not found")
+		return
+	}
+	if inst.DBMode != models.DBModeNone {
+		writeErr(w, http.StatusBadRequest, "PostgreSQL is already configured for this instance")
+		return
+	}
+	var body struct {
+		TargetMode models.DBMode `json:"targetMode"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	if body.TargetMode != models.DBModeShared && body.TargetMode != models.DBModeDedicated {
+		writeErr(w, http.StatusBadRequest, "targetMode must be 'shared' or 'dedicated'")
+		return
+	}
+
+	st := s.store.Get()
+	targetContainer := st.SharedPostgres.ContainerName
+	if body.TargetMode == models.DBModeDedicated {
+		targetContainer = "runodoo-pg-" + inst.Name
+	}
+
+	targetInst := inst
+	targetInst.DBMode = body.TargetMode
+	targetInst.DBContainerName = targetContainer
+	targetInst.DBHost = targetContainer
+	targetInst.DBPort = 5432
+
+	if body.TargetMode == models.DBModeShared {
+		if err := s.db.EnsureSharedRole(r.Context(), inst.DBUser, inst.DBPassword); err != nil {
+			writeErr(w, http.StatusInternalServerError, "shared postgres setup failed: "+err.Error())
+			return
+		}
+	} else {
+		if err := s.db.CreateDedicatedPostgres(r.Context(), targetInst); err != nil {
+			writeErr(w, http.StatusInternalServerError, "dedicated postgres setup failed: "+err.Error())
+			return
+		}
+	}
+
+	if err := s.store.Update(func(st *models.State) error {
+		for i := range st.Instances {
+			if st.Instances[i].ID == inst.ID {
+				st.Instances[i].DBMode = targetInst.DBMode
+				st.Instances[i].DBContainerName = targetInst.DBContainerName
+				st.Instances[i].DBHost = targetInst.DBHost
+				st.Instances[i].DBPort = targetInst.DBPort
+				st.Instances[i].UpdatedAt = time.Now()
+				targetInst = st.Instances[i]
+				break
+			}
+		}
+		return nil
+	}); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	if err := s.odoo.ApplyDBConfigAndRedeploy(r.Context(), targetInst); err != nil {
+		writeErr(w, http.StatusInternalServerError, "PostgreSQL configured, but redeploying Odoo failed: "+err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, targetInst)
 }
 
 func (s *Server) handleNeutralizeDatabase(w http.ResponseWriter, r *http.Request) {
