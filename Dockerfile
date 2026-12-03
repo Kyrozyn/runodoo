@@ -2,7 +2,8 @@
 FROM node:22-alpine AS frontend-builder
 WORKDIR /app/frontend
 COPY frontend/package*.json ./
-RUN npm ci
+RUN npm ci --ignore-scripts && sync && \
+    (node node_modules/esbuild/install.js || (sleep 1 && node node_modules/esbuild/install.js))
 COPY frontend/ ./
 RUN npm run build
 
