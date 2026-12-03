@@ -19,6 +19,7 @@ import {
 } from 'lucide-react'
 import { api } from '../api/client'
 import type { DomainConfig, MonitoringStatus, OdooInstance, PanelSettings } from '../types'
+import { copyToClipboard } from '../utils/clipboard'
 import { StatusBadge } from './UI'
 
 function resolveGrafanaUrl(raw: string): string {
@@ -547,9 +548,12 @@ export function MonitoringTab({
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    navigator.clipboard?.writeText(accPass)
-                    notify('Grafana password copied!')
+                  onClick={async () => {
+                    if (await copyToClipboard(accPass)) {
+                      notify('Grafana password copied!')
+                    } else {
+                      notify('Failed to copy Grafana password', 'error')
+                    }
                   }}
                   className="rounded-lg border border-slate-300 px-2.5 text-slate-600 hover:bg-slate-50 cursor-pointer"
                 >
