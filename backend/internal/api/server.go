@@ -394,6 +394,17 @@ func (s *Server) handleSystemInfo(w http.ResponseWriter, r *http.Request) {
 	}
 	panelPort := s.currentHostPanelPort(ctx)
 	info := system.CollectSystemInfo(s.cfg.DataDir, panelPort, dockerOK, dockerVer)
+	if dockerOK {
+		if hostInfo, err := s.docker.Info(ctx); err == nil {
+			if osName := strings.TrimSpace(hostInfo.OperatingSystem); osName != "" {
+				info.OSPretty = osName
+				info.IsCOS = strings.Contains(strings.ToLower(osName), "container-optimized os")
+			}
+			if hostName := strings.TrimSpace(hostInfo.Name); hostName != "" {
+				info.Hostname = hostName
+			}
+		}
+	}
 	writeJSON(w, http.StatusOK, info)
 }
 

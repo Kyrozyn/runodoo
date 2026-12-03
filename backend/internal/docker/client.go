@@ -48,6 +48,13 @@ type VersionInfo struct {
 	Arch       string `json:"Arch"`
 }
 
+type HostInfo struct {
+	Name            string `json:"Name"`
+	OperatingSystem string `json:"OperatingSystem"`
+	OSVersion       string `json:"OSVersion"`
+	KernelVersion   string `json:"KernelVersion"`
+}
+
 type ContainerSummary struct {
 	ID      string            `json:"Id"`
 	Names   []string          `json:"Names"`
@@ -209,6 +216,15 @@ func (c *Client) Ping(ctx context.Context) error {
 func (c *Client) Version(ctx context.Context) (*VersionInfo, error) {
 	var info VersionInfo
 	if err := c.doJSON(ctx, http.MethodGet, "/version", nil, &info); err != nil {
+		return nil, err
+	}
+	return &info, nil
+}
+
+// Info fetches Docker daemon host system details.
+func (c *Client) Info(ctx context.Context) (*HostInfo, error) {
+	var info HostInfo
+	if err := c.doJSON(ctx, http.MethodGet, "/info", nil, &info); err != nil {
 		return nil, err
 	}
 	return &info, nil
