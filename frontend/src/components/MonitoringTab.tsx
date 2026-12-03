@@ -428,19 +428,19 @@ export function MonitoringTab({
             </div>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+          <div className="grid grid-cols-1 sm:grid-cols-2 2xl:grid-cols-4 gap-2.5 text-xs">
             {[
               { key: 'grafana' as const, label: 'Grafana', st: status!.grafanaStatus },
               { key: 'prometheus' as const, label: 'Prometheus', st: status!.prometheusStatus },
               { key: 'loki' as const, label: 'Loki (Logs)', st: status!.lokiStatus },
               { key: 'pg_exporter' as const, label: 'PG Exporter', st: status!.pgExporterStatus },
             ].map((item) => (
-              <div key={item.key} className="rounded-lg border border-slate-200 bg-slate-50 p-2.5 space-y-2">
-                <div className="flex items-center justify-between gap-1">
-                  <span className="font-semibold text-slate-800">{item.label}</span>
+              <div key={item.key} className="min-w-0 rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                  <span className="font-semibold text-slate-800 truncate">{item.label}</span>
                   <StatusBadge status={item.st} />
                 </div>
-                <div className="flex gap-1">
+                <div className="flex flex-wrap gap-1.5">
                   {item.st !== 'running' ? (
                     <button
                       type="button"
