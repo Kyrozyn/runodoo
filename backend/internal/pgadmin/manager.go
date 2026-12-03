@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"net/mail"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -243,13 +244,18 @@ func (m *Manager) writePGAdminFiles(inst models.OdooInstance, cfg models.PGAdmin
 	// pgAdmin Server Mode resolves relative PassFile ("pgpass") inside /var/lib/pgadmin/storage/<email_with_@_as_underscore>/
 	if cfg.Email != "" {
 		sanitizedEmail := strings.ReplaceAll(strings.ToLower(strings.TrimSpace(cfg.Email)), "@", "_")
-		storageDir := filepath.Join(dataDir, "storage", sanitizedEmail)
-		if err := os.MkdirAll(storageDir, 0o700); err == nil {
-			_ = os.Chown(filepath.Join(dataDir, "storage"), 5050, 5050)
-			_ = os.Chown(storageDir, 5050, 5050)
-			storagePgpass := filepath.Join(storageDir, "pgpass")
-			if err := os.WriteFile(storagePgpass, []byte(pgpassLine), 0o600); err == nil {
-				_ = os.Chown(storagePgpass, 5050, 5050)
+		if sanitizedEmail != "" && sanitizedEmail != "." && sanitizedEmail != ".." && !strings.ContainsAny(sanitizedEmail, "/\\") && !strings.Contains(sanitizedEmail, "..") {
+			storageRoot := filepath.Join(dataDir, "storage")
+			storageDir := filepath.Join(storageRoot, filepath.Base(sanitizedEmail))
+			if rel, err := filepath.Rel(storageRoot, storageDir); err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !strings.HasPrefix(rel, "../") && !filepath.IsAbs(rel) {
+				if err := os.MkdirAll(storageDir, 0o700); err == nil {
+					_ = os.Chown(storageRoot, 5050, 5050)
+					_ = os.Chown(storageDir, 5050, 5050)
+					storagePgpass := filepath.Join(storageDir, "pgpass")
+					if err := os.WriteFile(storagePgpass, []byte(pgpassLine), 0o600); err == nil {
+						_ = os.Chown(storagePgpass, 5050, 5050)
+					}
+				}
 			}
 		}
 	}
@@ -329,12 +335,21 @@ func (m *Manager) deployContainer(ctx context.Context, inst models.OdooInstance,
 	return nil
 }
 
+func isValidPGAdminEmail(email string) bool {
+	email = strings.TrimSpace(email)
+	if email == "" || strings.ContainsAny(email, "/\\") || strings.Contains(email, "..") {
+		return false
+	}
+	addr, err := mail.ParseAddress(email)
+	return err == nil && addr.Address == email && strings.Contains(addr.Address, "@")
+}
+
 func (m *Manager) InstallWithLog(ctx context.Context, inst models.OdooInstance, req InstallRequest, onLog func(string)) (PGAdminStatus, error) {
 	email := strings.TrimSpace(req.Email)
 	if email == "" {
 		email = "admin@runodoo.local"
 	}
-	if !strings.Contains(email, "@") {
+	if !isValidPGAdminEmail(email) {
 		return PGAdminStatus{}, fmt.Errorf("valid email address is required for pgAdmin login")
 	}
 	password := strings.TrimSpace(req.Password)
@@ -416,7 +431,7 @@ func (m *Manager) UpdateConfig(ctx context.Context, inst models.OdooInstance, re
 func (m *Manager) UpdateAccount(ctx context.Context, inst models.OdooInstance, email, password string) (PGAdminStatus, error) {
 	email = strings.TrimSpace(email)
 	password = strings.TrimSpace(password)
-	if email == "" || !strings.Contains(email, "@") {
+	if !isValidPGAdminEmail(email) {
 		return PGAdminStatus{}, fmt.Errorf("valid email address is required")
 	}
 	if len(password) < 6 {
