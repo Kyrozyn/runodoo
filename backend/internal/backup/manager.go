@@ -31,21 +31,23 @@ type Manager struct {
 	docker *docker.Client
 	db     *database.Manager
 
-	mu     sync.Mutex
-	cron   *cron.Cron
-	jobCh  chan string
-	stopCh chan struct{}
+	mu          sync.Mutex
+	cron        *cron.Cron
+	jobCh       chan string
+	stopCh      chan struct{}
+	extHandlers map[string]func(ctx context.Context, setStep func(string), addLog func(string)) error
 }
 
 func NewManager(cfg *config.Config, st *store.Store, dc *docker.Client, dbm *database.Manager) *Manager {
 	return &Manager{
-		cfg:    cfg,
-		store:  st,
-		docker: dc,
-		db:     dbm,
-		cron:   cron.New(),
-		jobCh:  make(chan string, 128),
-		stopCh: make(chan struct{}),
+		cfg:         cfg,
+		store:       st,
+		docker:      dc,
+		db:          dbm,
+		cron:        cron.New(),
+		jobCh:       make(chan string, 128),
+		stopCh:      make(chan struct{}),
+		extHandlers: make(map[string]func(ctx context.Context, setStep func(string), addLog func(string)) error),
 	}
 }
 
@@ -258,6 +260,33 @@ func (m *Manager) EnqueueDuplicate(inst models.OdooInstance, srcDB, dstDB string
 		CreatedAt:    time.Now(),
 	}
 	if err := m.enqueueJob(job); err != nil {
+		return nil, err
+	}
+	return &job, nil
+}
+
+// EnqueueExternalJob runs an external orchestrator callback inside the FIFO job queue.
+func (m *Manager) EnqueueExternalJob(job models.BackupJob, fn func(ctx context.Context, setStep func(string), addLog func(string)) error) (*models.BackupJob, error) {
+	if job.ID == "" {
+		job.ID = randomID()
+	}
+	if job.Status == "" {
+		job.Status = models.BackupJobQueued
+	}
+	if job.Step == "" {
+		job.Step = "Queued"
+	}
+	if job.CreatedAt.IsZero() {
+		job.CreatedAt = time.Now()
+	}
+	m.mu.Lock()
+	m.extHandlers[job.ID] = fn
+	m.mu.Unlock()
+
+	if err := m.enqueueJob(job); err != nil {
+		m.mu.Lock()
+		delete(m.extHandlers, job.ID)
+		m.mu.Unlock()
 		return nil, err
 	}
 	return &job, nil
@@ -487,6 +516,49 @@ func (m *Manager) executeJob(jobID string) {
 			j.Step = "Completed"
 			j.ProgressPct = 100
 			j.Logs = append(j.Logs, "Database neutralized successfully.")
+			j.FinishedAt = &finished
+		})
+
+	case models.BackupJobCreateDB:
+		m.mu.Lock()
+		fn := m.extHandlers[jobID]
+		delete(m.extHandlers, jobID)
+		m.mu.Unlock()
+
+		addLog := func(line string) {
+			line = strings.TrimSpace(line)
+			if line == "" {
+				return
+			}
+			_ = m.updateJob(jobID, func(j *models.BackupJob) {
+				j.Logs = append(j.Logs, line)
+				if len(j.Logs) > 400 {
+					j.Logs = j.Logs[len(j.Logs)-400:]
+				}
+			})
+		}
+		var err error
+		if fn == nil {
+			err = fmt.Errorf("job handler missing (server restarted while job was queued)")
+		} else {
+			err = fn(ctx, setStep, addLog)
+		}
+		finished := time.Now()
+		if err != nil {
+			_ = m.updateJob(jobID, func(j *models.BackupJob) {
+				j.Status = models.BackupJobFailed
+				j.Error = err.Error()
+				j.Step = "Failed"
+				j.Logs = append(j.Logs, "ERROR: "+err.Error())
+				j.FinishedAt = &finished
+			})
+			return
+		}
+		_ = m.updateJob(jobID, func(j *models.BackupJob) {
+			j.Status = models.BackupJobCompleted
+			j.Step = "Completed"
+			j.ProgressPct = 100
+			j.Logs = append(j.Logs, "Database created and initialized successfully.")
 			j.FinishedAt = &finished
 		})
 	}

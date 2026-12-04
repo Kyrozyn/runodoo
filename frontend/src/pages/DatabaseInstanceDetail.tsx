@@ -65,7 +65,7 @@ export function DatabaseInstanceDetail({
         (Array.isArray(jobRes) ? jobRes : []).filter(
           (j) =>
             j.instanceId === instance.id &&
-            (j.type === 'duplicate' || j.type === 'neutralize') &&
+            (j.type === 'create' || j.type === 'duplicate' || j.type === 'neutralize') &&
             (j.status === 'queued' || j.status === 'running')
         )
       )
@@ -96,7 +96,9 @@ export function DatabaseInstanceDetail({
           if (j.status === 'completed') {
             finishedAny = true
             notify(
-              j.type === 'neutralize'
+              j.type === 'create'
+                ? `Database "${j.dbName}" initialized!`
+                : j.type === 'neutralize'
                 ? `Database "${j.dbName}" neutralized!`
                 : `Duplicated "${j.sourceDb}" -> "${j.dbName}"!`
             )
@@ -104,7 +106,9 @@ export function DatabaseInstanceDetail({
             finishedAny = true
             notify(
               j.error ||
-                (j.type === 'neutralize'
+                (j.type === 'create'
+                  ? `Create database "${j.dbName}" failed`
+                  : j.type === 'neutralize'
                   ? `Neutralize "${j.dbName}" failed`
                   : `Duplicate "${j.sourceDb}" -> "${j.dbName}" failed`),
               'error'
@@ -368,7 +372,9 @@ export function DatabaseInstanceDetail({
                 <Loader2 className="h-4 w-4 animate-spin shrink-0 text-[#714B67]" />
                 <div>
                   <span className="font-semibold">
-                    {j.type === 'neutralize'
+                    {j.type === 'create'
+                      ? `Initializing ${j.dbName}`
+                      : j.type === 'neutralize'
                       ? `Neutralizing ${j.dbName}`
                       : `Duplicating ${j.sourceDb} → ${j.dbName}`}
                   </span>
@@ -634,10 +640,9 @@ export function DatabaseInstanceDetail({
         fixedInstanceId={instance.id}
         onSubmit={async (instanceId, payload) => {
           try {
-            await api.createDatabase(instanceId, payload)
-            notify(`Odoo database "${payload.name}" initialized!`)
-            await loadAll()
-            onChanged()
+            const job = await api.createDatabase(instanceId, payload)
+            notify(`Database "${payload.name}" queued (initializing in background)`)
+            setDupJobs((prev) => [...prev.filter((j) => j.id !== job.id), job])
           } catch (err) {
             notify(err instanceof Error ? err.message : 'Failed creating DB', 'error')
             throw err

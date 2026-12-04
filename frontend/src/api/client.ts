@@ -313,7 +313,7 @@ export const api = {
       neutralize?: boolean
     }
   ) =>
-    request<{ ok: boolean }>(`/api/instances/${instanceId}/databases`, {
+    request<BackupJob>(`/api/instances/${instanceId}/databases`, {
       method: 'POST',
       body: JSON.stringify(payload),
     }),

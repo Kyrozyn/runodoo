@@ -177,6 +177,7 @@ const (
 	BackupJobRestore    BackupJobType = "restore"
 	BackupJobDuplicate  BackupJobType = "duplicate"
 	BackupJobNeutralize BackupJobType = "neutralize"
+	BackupJobCreateDB   BackupJobType = "create"
 )
 
 type BackupJobStatus string

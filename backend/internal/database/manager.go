@@ -244,21 +244,31 @@ type CreateOdooDatabaseRequest struct {
 var reAlertDanger = regexp.MustCompile(`(?s)alert-danger[^>]*>(.*?)</div>`)
 var reHTMLTags = regexp.MustCompile(`<[^>]+>`)
 
-// CreateOdooDatabase initializes a full Odoo database via the running Odoo container's /web/database/create endpoint.
-func (m *Manager) CreateOdooDatabase(ctx context.Context, inst models.OdooInstance, req CreateOdooDatabaseRequest) error {
+// ValidateCreateOdooDatabaseRequest normalizes and validates fields before queuing DB creation.
+func (m *Manager) ValidateCreateOdooDatabaseRequest(req CreateOdooDatabaseRequest) (CreateOdooDatabaseRequest, error) {
 	req.Name = strings.TrimSpace(req.Name)
 	req.Login = strings.TrimSpace(req.Login)
 	if !validDBName.MatchString(req.Name) {
-		return fmt.Errorf("invalid database name '%s' (use letters, numbers, underscores, hyphens)", req.Name)
+		return req, fmt.Errorf("invalid database name '%s' (use letters, numbers, underscores, hyphens)", req.Name)
 	}
 	if req.Login == "" {
-		return fmt.Errorf("admin email/login is required")
+		return req, fmt.Errorf("admin email/login is required")
 	}
 	if req.Password == "" {
-		return fmt.Errorf("admin password is required")
+		return req, fmt.Errorf("admin password is required")
 	}
 	if req.Lang == "" {
 		req.Lang = "en_US"
+	}
+	return req, nil
+}
+
+// CreateOdooDatabase initializes a full Odoo database via the running Odoo container's /web/database/create endpoint.
+func (m *Manager) CreateOdooDatabase(ctx context.Context, inst models.OdooInstance, req CreateOdooDatabaseRequest) error {
+	var err error
+	req, err = m.ValidateCreateOdooDatabaseRequest(req)
+	if err != nil {
+		return err
 	}
 
 	form := url.Values{}

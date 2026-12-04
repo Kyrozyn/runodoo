@@ -123,11 +123,15 @@ export function InstanceDetail({
         if (!updated) return
         setRestoreJob(updated)
         if (updated.status === 'completed') {
-          notify(`Database "${updated.dbName}" restored successfully!`)
+          notify(
+            updated.type === 'create'
+              ? `Database "${updated.dbName}" initialized successfully!`
+              : `Database "${updated.dbName}" restored successfully!`
+          )
           api.listInstanceDatabases(instanceId).then((list) => setDbs(Array.isArray(list) ? list : [])).catch(() => {})
           loadRestoreJobs(instanceId)
         } else if (updated.status === 'failed') {
-          notify(updated.error || 'Database restore failed', 'error')
+          notify(updated.error || (updated.type === 'create' ? 'Database creation failed' : 'Database restore failed'), 'error')
           loadRestoreJobs(instanceId)
         } else {
           setRestoreJobs((prev) => prev.map((j) => (j.id === updated.id ? updated : j)))
@@ -221,7 +225,7 @@ export function InstanceDetail({
     try {
       const jobs = await api.listBackupJobs()
       const filtered = Array.isArray(jobs)
-        ? jobs.filter((j) => j.instanceId === id && j.type === 'restore')
+        ? jobs.filter((j) => j.instanceId === id && (j.type === 'restore' || j.type === 'create'))
         : []
       setRestoreJobs(filtered)
       const active = filtered.find((j) => j.status === 'queued' || j.status === 'running')
@@ -2401,10 +2405,10 @@ export function InstanceDetail({
         fixedInstanceId={inst.id}
         onSubmit={async (instanceId, payload) => {
           try {
-            await api.createDatabase(instanceId, payload)
-            notify(`Odoo database "${payload.name}" initialized!`)
-            const list = await api.listInstanceDatabases(instanceId)
-            setDbs(Array.isArray(list) ? list : [])
+            const job = await api.createDatabase(instanceId, payload)
+            notify(`Database "${payload.name}" queued (initializing in background)`)
+            setRestoreJob(job)
+            setRestoreJobs((prev) => [job, ...prev.filter((j) => j.id !== job.id)])
           } catch (err) {
             notify(err instanceof Error ? err.message : 'Create DB failed', 'error')
             throw err

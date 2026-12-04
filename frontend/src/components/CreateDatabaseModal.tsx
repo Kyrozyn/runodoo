@@ -226,12 +226,9 @@ export function CreateDatabaseModal({
           </span>
         </label>
 
-        {submitting && (
-          <div className="flex items-center gap-2 rounded-lg border border-purple-200 bg-purple-50 px-3 py-2.5 text-xs text-[#714B67]">
-            <Loader2 className="h-4 w-4 animate-spin shrink-0" />
-            <span>Odoo sedang menginisialisasi database &amp; modul dasar (biasanya 15–45 detik)...</span>
-          </div>
-        )}
+        <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
+          Inisialisasi database &amp; modul dasar Odoo berjalan di background sehingga Anda bisa langsung menutup modal ini.
+        </div>
 
         <div className="flex justify-end gap-2 pt-1">
           <button
@@ -248,7 +245,7 @@ export function CreateDatabaseModal({
             className="inline-flex items-center gap-1.5 rounded-lg bg-[#714B67] px-4 py-2 text-sm font-semibold text-white hover:bg-[#5c3c54] disabled:opacity-60 cursor-pointer"
           >
             {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
-            {submitting ? 'Creating Database...' : 'Create Database'}
+            {submitting ? 'Queuing...' : 'Create Database'}
           </button>
         </div>
       </form>

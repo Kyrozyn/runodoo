@@ -1251,11 +1251,34 @@ func (s *Server) handleCreateDatabase(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	if err := s.db.CreateOdooDatabase(r.Context(), inst, req); err != nil {
+	validatedReq, err := s.db.ValidateCreateOdooDatabaseRequest(req)
+	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusCreated, map[string]any{"ok": true, "name": req.Name})
+
+	job, err := s.backup.EnqueueExternalJob(models.BackupJob{
+		Type:         models.BackupJobCreateDB,
+		Source:       "create",
+		InstanceID:   inst.ID,
+		InstanceName: inst.Name,
+		DBName:       validatedReq.Name,
+		Neutralize:   validatedReq.Neutralize,
+		Step:         "Queued",
+	}, func(ctx context.Context, setStep func(string), addLog func(string)) error {
+		setStep("Initializing Odoo database & base modules...")
+		addLog(fmt.Sprintf("Creating Odoo database '%s' on %s...", validatedReq.Name, inst.Name))
+		if err := s.db.CreateOdooDatabase(ctx, inst, validatedReq); err != nil {
+			return err
+		}
+		addLog(fmt.Sprintf("Database '%s' initialized successfully.", validatedReq.Name))
+		return nil
+	})
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusAccepted, job)
 }
 
 func (s *Server) handleDuplicateDatabase(w http.ResponseWriter, r *http.Request) {
