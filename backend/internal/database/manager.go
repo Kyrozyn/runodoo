@@ -169,6 +169,10 @@ func (m *Manager) CreateDedicatedPostgres(ctx context.Context, inst models.OdooI
 	dl := inst.Resources.DBLimits
 	docker.ApplyContainerLimits(&spec, dl.CPUCores, dl.MemoryMB, dl.DiskReadIOPS, dl.DiskWriteIOPS, dl.DiskReadMBps, dl.DiskWriteMBps, diskDev)
 
+	// Remove existing container if redeploying (pgdata volume on host is preserved)
+	_ = m.docker.StopContainer(ctx, inst.DBContainerName, 10)
+	_ = m.docker.RemoveContainer(ctx, inst.DBContainerName, true)
+
 	_, err := m.docker.CreateContainer(ctx, spec)
 	if err != nil {
 		return err
