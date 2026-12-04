@@ -750,6 +750,34 @@ export function InstanceDetail({
               </a>
             )
           })()}
+          {(inst.status === 'not_found' || deploy?.status === 'failed') && deploy?.status !== 'deploying' && (
+            <button
+              disabled={busy}
+              onClick={async () => {
+                setBusyAction('redeploy')
+                try {
+                  await api.redeployInstance(inst.id)
+                  setHideDeployCard(false)
+                  setDeploy({
+                    instanceId: inst.id,
+                    status: 'deploying',
+                    step: `Re-deploying ${inst.name}...`,
+                    percent: 5,
+                    logs: [],
+                  })
+                  notify(`Re-deploying ${inst.name}...`)
+                } catch (err) {
+                  notify(err instanceof Error ? err.message : 'Redeploy failed', 'error')
+                } finally {
+                  setBusyAction(null)
+                }
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#714B67] px-3 py-2 text-sm font-semibold text-white hover:bg-[#5c3c54] disabled:opacity-60 cursor-pointer"
+            >
+              {busyAction === 'redeploy' ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
+              Redeploy
+            </button>
+          )}
           <button
             disabled={busy}
             onClick={() => runAction(inst.status === 'running' ? 'stop' : 'start')}
@@ -813,12 +841,42 @@ export function InstanceDetail({
               </div>
             </div>
             {deploy.status !== 'deploying' && (
-              <button
-                onClick={() => setHideDeployCard(true)}
-                className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-50 cursor-pointer"
-              >
-                Tutup
-              </button>
+              <div className="flex items-center gap-2">
+                {deploy.status === 'failed' && (
+                  <button
+                    disabled={busy}
+                    onClick={async () => {
+                      setBusyAction('redeploy')
+                      try {
+                        await api.redeployInstance(inst.id)
+                        setHideDeployCard(false)
+                        setDeploy({
+                          instanceId: inst.id,
+                          status: 'deploying',
+                          step: `Re-deploying ${inst.name}...`,
+                          percent: 5,
+                          logs: [],
+                        })
+                        notify(`Re-deploying ${inst.name}...`)
+                      } catch (err) {
+                        notify(err instanceof Error ? err.message : 'Redeploy failed', 'error')
+                      } finally {
+                        setBusyAction(null)
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#714B67] px-3 py-1 text-xs font-semibold text-white hover:bg-[#5c3c54] disabled:opacity-60 cursor-pointer"
+                  >
+                    {busyAction === 'redeploy' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
+                    Redeploy Ulang
+                  </button>
+                )}
+                <button
+                  onClick={() => setHideDeployCard(true)}
+                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-50 cursor-pointer"
+                >
+                  Tutup
+                </button>
+              </div>
             )}
           </div>
 

@@ -108,6 +108,7 @@ func (s *Server) Routes() http.Handler {
 	// Odoo Instances
 	protected.HandleFunc("GET /api/instances", s.handleListInstances)
 	protected.HandleFunc("POST /api/instances", s.handleCreateInstance)
+	protected.HandleFunc("POST /api/instances/{id}/redeploy", s.handleRedeployInstance)
 	protected.HandleFunc("GET /api/instances/{id}", s.handleGetInstance)
 	protected.HandleFunc("PUT /api/instances/{id}", s.handleUpdateInstance)
 	protected.HandleFunc("DELETE /api/instances/{id}", s.handleDeleteInstance)
@@ -733,6 +734,15 @@ func (s *Server) handleCreateInstance(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, inst)
+}
+
+func (s *Server) handleRedeployInstance(w http.ResponseWriter, r *http.Request) {
+	inst, err := s.odoo.RedeployInstance(r.PathValue("id"))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusAccepted, inst)
 }
 
 func (s *Server) handleGetInstance(w http.ResponseWriter, r *http.Request) {

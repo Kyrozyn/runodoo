@@ -214,6 +214,20 @@ func (m *Manager) CreateInstance(ctx context.Context, req CreateInstanceRequest)
 	return &inst, nil
 }
 
+// RedeployInstance re-runs the full initial deployment pipeline for an existing instance (e.g. after a failed deploy).
+func (m *Manager) RedeployInstance(idOrName string) (*models.OdooInstance, error) {
+	inst, ok := m.store.FindInstance(idOrName)
+	if !ok {
+		return nil, fmt.Errorf("instance not found")
+	}
+	if p := m.tracker.Get(inst.ID); p != nil && p.Status == "deploying" {
+		return nil, fmt.Errorf("deployment is already in progress")
+	}
+	m.tracker.Start(inst.ID, fmt.Sprintf("Re-deploying %s (Odoo %s Community)...", inst.Name, inst.Version))
+	go m.runInitialDeploy(inst)
+	return &inst, nil
+}
+
 func (m *Manager) runInitialDeploy(inst models.OdooInstance) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 	defer cancel()
