@@ -6,9 +6,11 @@ import {
   Database,
   LayoutDashboard,
   LogOut,
+  Menu,
   Puzzle,
   Server,
   Settings as SettingsIcon,
+  X,
 } from 'lucide-react'
 import { api, clearToken, getToken } from './api/client'
 import { Login } from './pages/Login'
@@ -61,6 +63,7 @@ export default function App() {
   const [passErr, setPassErr] = useState('')
   const [savingPass, setSavingPass] = useState(false)
   const [page, setPage] = useState<string>('dashboard')
+  const [mobileNavOpen, setMobileNavOpen] = useState<boolean>(false)
   const [selectedInstanceId, setSelectedInstanceId] = useState<string | null>(null)
   const [selectedJobId, setSelectedJobId] = useState<string | null>(null)
   const [jobReturnPage, setJobReturnPage] = useState<string>('backups')
@@ -110,7 +113,7 @@ export default function App() {
   if (forcePasswordChange) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-slate-900 p-4">
-        <div className="w-full max-w-md rounded-2xl bg-white p-8 shadow-2xl space-y-5">
+        <div className="w-full max-w-md rounded-2xl bg-white p-6 sm:p-8 shadow-2xl space-y-5">
           <div>
             <h1 className="text-xl font-bold text-slate-900">Change Default Password</h1>
             <p className="mt-1 text-xs text-slate-500">
@@ -206,20 +209,66 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen flex bg-slate-50">
-      {/* Dark Sidebar */}
-      <aside className="w-60 shrink-0 bg-slate-900 text-slate-300 flex flex-col">
-        <div className="flex items-center gap-2.5 px-5 py-5 border-b border-slate-800">
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#714B67] text-white shadow-md">
-            <Server className="h-5 w-5" />
-          </div>
-          <div>
-            <div className="text-base font-bold text-white leading-tight">RunOdoo</div>
-            <div className="text-[11px] text-slate-400">Odoo 17–20 PaaS</div>
+    <div className="min-h-screen flex flex-col lg:flex-row bg-slate-50">
+      {/* Mobile Top Header */}
+      <header className="lg:hidden sticky top-0 z-30 flex items-center justify-between gap-3 bg-slate-900 px-4 py-3 text-white border-b border-slate-800 shadow-sm">
+        <div className="flex items-center gap-3 min-w-0">
+          <button
+            type="button"
+            onClick={() => setMobileNavOpen(true)}
+            aria-label="Open menu"
+            className="rounded-lg p-1.5 text-slate-300 hover:bg-slate-800 hover:text-white cursor-pointer"
+          >
+            <Menu className="h-5 w-5" />
+          </button>
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#714B67] text-white">
+              <Server className="h-4 w-4" />
+            </div>
+            <span className="truncate text-sm font-bold text-white">RunOdoo</span>
           </div>
         </div>
+        <span className="shrink-0 rounded-md bg-slate-800 px-2 py-0.5 text-[11px] font-medium text-slate-300 capitalize">
+          {navItems.find((n) => n.id === page || (page === 'instance-detail' && n.id === 'instances'))?.label ||
+            (page === 'backup-job-detail' ? 'Backup Job' : page)}
+        </span>
+      </header>
 
-        <nav className="p-3 space-y-1">
+      {/* Mobile Drawer Backdrop */}
+      {mobileNavOpen && (
+        <div
+          className="lg:hidden fixed inset-0 z-40 bg-slate-900/60 backdrop-blur-xs"
+          onClick={() => setMobileNavOpen(false)}
+        />
+      )}
+
+      {/* Dark Sidebar (Drawer on mobile, fixed column on lg+) */}
+      <aside
+        className={`fixed inset-y-0 left-0 z-50 w-64 shrink-0 bg-slate-900 text-slate-300 flex flex-col transform transition-transform duration-200 ease-in-out lg:static lg:w-60 lg:translate-x-0 ${
+          mobileNavOpen ? 'translate-x-0' : '-translate-x-full'
+        }`}
+      >
+        <div className="flex items-center justify-between gap-2 px-5 py-5 border-b border-slate-800">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#714B67] text-white shadow-md">
+              <Server className="h-5 w-5" />
+            </div>
+            <div className="min-w-0">
+              <div className="truncate text-base font-bold text-white leading-tight">RunOdoo</div>
+              <div className="truncate text-[11px] text-slate-400">Odoo 17–20 PaaS</div>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setMobileNavOpen(false)}
+            aria-label="Close menu"
+            className="lg:hidden rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white cursor-pointer"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        <nav className="flex-1 overflow-y-auto p-3 space-y-1">
           {navItems.map((item) => {
             const active = page === item.id || (page === 'instance-detail' && item.id === 'instances')
             return (
@@ -228,6 +277,7 @@ export default function App() {
                 onClick={() => {
                   setSelectedInstanceId(null)
                   setPage(item.id)
+                  setMobileNavOpen(false)
                 }}
                 className={`w-full flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition cursor-pointer ${
                   active
@@ -245,6 +295,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => {
+                setMobileNavOpen(false)
                 clearToken()
                 setAuthed(false)
               }}
@@ -258,7 +309,7 @@ export default function App() {
       </aside>
 
       {/* Main Content */}
-      <main className="flex-1 overflow-y-auto p-6 lg:p-8">
+      <main className="flex-1 min-w-0 overflow-y-auto p-4 sm:p-6 lg:p-8">
         <ErrorBoundary key={page + (selectedInstanceId || '')}>
           {page === 'dashboard' && (
             <Dashboard
@@ -294,7 +345,7 @@ export default function App() {
       {/* Toast Notification */}
       {toast && (
         <div
-          className={`fixed bottom-5 right-5 z-50 rounded-xl px-4 py-3 text-sm font-medium text-white shadow-xl ${
+          className={`fixed bottom-4 right-4 left-4 sm:left-auto sm:max-w-md z-50 rounded-xl px-4 py-3 text-sm font-medium text-white shadow-xl ${
             toast.type === 'error' ? 'bg-rose-600' : 'bg-slate-900'
           }`}
         >

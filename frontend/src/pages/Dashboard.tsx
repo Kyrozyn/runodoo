@@ -169,7 +169,7 @@ export function Dashboard({
 
       {/* Root Domain Configuration Card */}
       <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs">
-        <div className="flex items-start justify-between gap-4">
+        <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
             <h2 className="flex items-center gap-2 text-base font-semibold text-slate-900">
               <Globe className="h-5 w-5 text-[#714B67]" />

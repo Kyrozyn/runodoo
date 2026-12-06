@@ -270,7 +270,7 @@ export function Settings({ notify }: { notify: (msg: string, type?: 'success' | 
       </div>
 
       {/* 3 Tabs: Domain & Network | Security & 2FA | About */}
-      <div className="flex gap-1 border-b border-slate-200">
+      <div className="flex flex-wrap gap-1 border-b border-slate-200">
         <button
           type="button"
           onClick={() => setTab('domain')}

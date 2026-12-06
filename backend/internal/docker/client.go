@@ -921,6 +921,9 @@ func (c *Client) RunOneShot(ctx context.Context, spec CreateContainerSpec) (stri
 			return "", -1, err
 		}
 	}
+	if spec.Name != "" {
+		_ = c.RemoveContainer(ctx, spec.Name, true)
+	}
 	id, err := c.CreateContainer(ctx, spec)
 	if err != nil {
 		return "", -1, err

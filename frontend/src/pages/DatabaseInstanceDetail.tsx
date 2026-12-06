@@ -236,7 +236,7 @@ export function DatabaseInstanceDetail({
             <ArrowLeft className="h-4 w-4" /> Back
           </button>
           <div>
-            <div className="flex items-center gap-2.5">
+            <div className="flex flex-wrap items-center gap-2.5">
               <h1 className="text-2xl font-bold text-slate-900">{instance.name}</h1>
               <StatusBadge status={instance.dbStatus || instance.status} />
               <span
