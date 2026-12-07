@@ -108,6 +108,7 @@ func (c *Config) EnsureDirs() error {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			return err
 		}
+		_ = os.Chmod(d, 0o755)
 	}
 	return nil
 }

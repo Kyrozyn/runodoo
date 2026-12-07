@@ -137,8 +137,10 @@ func (m *Manager) writeConfigsWithFlag() (bool, error) {
     listen 80 default_server;
     server_name _;
 
-    location /.well-known/acme-challenge/ {
+    location ^~ /.well-known/acme-challenge/ {
         root /var/www/certbot;
+        default_type "text/plain";
+        allow all;
     }
 
     location / {
@@ -330,6 +332,20 @@ func (m *Manager) IssueSSL(ctx context.Context, domain, email string) (string, e
 		return "", fmt.Errorf("Let's Encrypt email is required (configure in Settings first)")
 	}
 
+	// Ensure certbot webroot & .well-known/acme-challenge are world-readable (0755)
+	// so the nginx worker user (UID 101 in nginx:alpine) never hits 403 Forbidden.
+	for _, dir := range []string{
+		filepath.Join(m.cfg.DataDir, "certbot"),
+		m.cfg.CertbotWebroot(),
+		filepath.Join(m.cfg.CertbotWebroot(), ".well-known"),
+		filepath.Join(m.cfg.CertbotWebroot(), ".well-known", "acme-challenge"),
+	} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return "", fmt.Errorf("failed preparing certbot webroot %s: %w", dir, err)
+		}
+		_ = os.Chmod(dir, 0o755)
+	}
+
 	// Ensure Nginx is running and serving /.well-known/acme-challenge/
 	if err := m.EnsureNginx(ctx); err != nil {
 		return "", fmt.Errorf("failed to start nginx before SSL issuance: %w", err)
@@ -436,8 +452,10 @@ func (m *Manager) renderPanelVhost(domain string, hasSSL, forceHTTPS bool, proxy
     listen 80;
     server_name %s;
 
-    location /.well-known/acme-challenge/ {
+    location ^~ /.well-known/acme-challenge/ {
         root /var/www/certbot;
+        default_type "text/plain";
+        allow all;
     }
 `, domain))
 
@@ -521,8 +539,10 @@ func (m *Manager) renderServiceVhost(upstream, varName string, d models.DomainCo
     listen 80;
     server_name %s;
 
-    location /.well-known/acme-challenge/ {
+    location ^~ /.well-known/acme-challenge/ {
         root /var/www/certbot;
+        default_type "text/plain";
+        allow all;
     }
 `, domain))
 
@@ -643,8 +663,10 @@ func (m *Manager) renderOdooVhost(containerName string, d models.DomainConfig) s
     listen 80;
     server_name %s;
 
-    location /.well-known/acme-challenge/ {
+    location ^~ /.well-known/acme-challenge/ {
         root /var/www/certbot;
+        default_type "text/plain";
+        allow all;
     }
 `, domain))
 
