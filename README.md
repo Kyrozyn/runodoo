@@ -21,8 +21,9 @@ Built with a **Go** backend (single lightweight static binary with minimal RAM f
 - **Multi-Version Odoo Community (17, 18, 19, 20)**
   - Deploy multiple isolated Odoo instances side-by-side (`odoo:17.0`, `odoo:18.0`, `odoo:19.0`, `odoo:20.0`, or any custom Docker image).
   - Automatic resource tuning (`workers`, `limit_memory_soft`, `limit_memory_hard`, `limit_time_cpu/real`) based on host CPU & RAM.
-  - Real-time deployment progress tracking with live container & image pull logs.
+  - Real-time deployment progress tracking with live container & image pull logs, plus 1-click **Redeploy** if a deployment fails.
   - Interactive `odoo.conf` editor supporting both key-value rows and Bulk Edit mode with live configuration preview.
+  - Mobile-responsive sidebar drawer and dashboard displaying Docker host OS & system metrics.
 
 - **Interactive Container Terminal, Live Logs & Auto-Refresh Metrics**
   - Built-in **Web Terminal** (`xterm.js` over WebSocket PTY) inside each Odoo instance's detail view — interact directly with `bash`/`sh`, `odoo shell`, `python3`, `top`, `nano`/`vi`, and `Tab` autocomplete.
@@ -48,10 +49,11 @@ Built with a **Go** backend (single lightweight static binary with minimal RAM f
     - Option to **disable direct port 3000 access** so the RunOdoo control panel is reachable only through the configured Panel Domain.
     - Per-instance option to **disable Direct HTTP Port** (`0.0.0.0:<port> -> 8069`) so each Odoo app is accessible only through its domain via Nginx.
 
-- **Flexible PostgreSQL Management, Metrics & Tuning**
-  - Choose between **Shared PostgreSQL** (RAM-efficient, isolated roles per instance) or a **Dedicated PostgreSQL Container** (full container isolation) when creating an instance.
+- **Flexible PostgreSQL Management, pgAdmin 4, Metrics & Tuning**
+  - Choose between **Shared PostgreSQL** (RAM-efficient, isolated roles per instance), a **Dedicated PostgreSQL Container** (full container isolation), or **None** (deploy Odoo first and configure Shared/Dedicated PostgreSQL later from the **Databases** tab).
   - Card-grid **Databases** page with 2 tabs (**All Databases** and **By Instance**), plus a per-instance PostgreSQL detail view with 5s auto-refreshing metrics (CPU/RAM, active/idle connections, cache hit ratio, storage), **PostgreSQL Configuration Tuning** (`ALTER SYSTEM SET` + Reload/Restart), and maintenance (**VACUUM ANALYZE**, **Terminate Idle Connections**).
-  - Create, initialize (admin user, language, country, demo data), duplicate (DB + filestore), and drop databases directly from the UI.
+  - Asynchronous background jobs for creating & initializing databases (admin user, language, country, demo data), duplicating (DB + filestore), restoring, and **Neutralize Database** (disables scheduled cron actions, mail servers, and payment providers for dev/staging).
+  - Built-in **pgAdmin 4** deployment (`Database Manager` tab) with auto-login (`servers.json` + `pgpass`), shared-DB support, domain/SSL routing, and 1-click resync.
 
 - **Addons, Python Libs & Live CLI Module Upgrade**
   - Clone & pull **Git repositories** (including private repositories with personal access tokens) or upload `.zip` archives.
@@ -66,6 +68,7 @@ Built with a **Go** backend (single lightweight static binary with minimal RAM f
   - Mandatory default password change on first login (minimum 10 characters) and JWT session revocation (`TokenVersion` + **Revoke Other Sessions**).
   - Optional **Two-Factor Authentication (2FA / TOTP)** with offline-generated QR code and Base32 setup key.
   - Optional **Login Rate Limiter & IP Lockout** (disabled by default; configurable max attempts & lockout duration).
+  - Host CLI admin password reset utility (`./reset-password-runodoo.sh`) in case you are locked out of the control panel.
 
 ---
 
@@ -183,9 +186,10 @@ RunOdoo stores all persistent state, instance data, and proxy/SSL configs under 
 ```text
 ├── backend/                # Go 1.25 API server + pure-Go Docker Engine Unix-socket client + WebSocket PTY
 │   ├── cmd/runodoo/        # Application entrypoint (:3000)
-│   └── internal/           # api, auth, addons, backup, config, database, docker, models, monitoring, odoo, proxy, store, system
+│   └── internal/           # api, auth, addons, backup, config, database, docker, models, monitoring, odoo, pgadmin, proxy, store, system
 ├── frontend/               # React 19 + TypeScript + Vite + Tailwind CSS v4 + xterm.js
 ├── Dockerfile              # Multi-stage build (Node -> Go -> Alpine runtime)
 ├── docker-compose.yml      # Docker Compose stack for RunOdoo
-└── install-runodoo.sh      # Automated installer for Google COS & standard Linux
+├── install-runodoo.sh      # Automated installer for Google COS & standard Linux
+└── reset-password-runodoo.sh # Admin password reset CLI utility
 ```
