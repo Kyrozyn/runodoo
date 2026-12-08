@@ -58,28 +58,28 @@ if [ -z "$MODE" ]; then
         exit 1
     fi
     echo ""
-    echo "Pilih mode uninstall:"
-    echo "  1) Uninstall RunOdoo Control Panel saja (Odoo apps, PostgreSQL, Nginx & data tetap aman)"
-    echo "  2) Uninstall RunOdoo + SEMUA container terkait (Odoo, PostgreSQL, Nginx, Monitoring, pgAdmin)"
-    echo "  0) Batal"
-    printf "Pilihan [1/2/0]: " > /dev/tty
+    echo "Select uninstall mode:"
+    echo "  1) Uninstall RunOdoo Control Panel only (Odoo apps, PostgreSQL, Nginx & data remain intact)"
+    echo "  2) Uninstall RunOdoo + ALL managed containers (Odoo, PostgreSQL, Nginx, Monitoring, pgAdmin)"
+    echo "  0) Cancel"
+    printf "Choice [1/2/0]: " > /dev/tty
     IFS= read -r CHOICE < /dev/tty || CHOICE=""
     case "$CHOICE" in
         1) MODE="panel" ;;
         2) MODE="all" ;;
         0|"")
-            echo "Uninstall dibatalkan."
+            echo "Uninstall cancelled."
             exit 0
             ;;
         *)
-            echo "Pilihan tidak valid." >&2
+            echo "Invalid choice." >&2
             exit 1
             ;;
     esac
 fi
 
 if [ "$MODE" = "all" ] && [ "$REMOVE_DATA" = "false" ] && [ "$AUTO_YES" = "false" ] && [ -r /dev/tty ]; then
-    printf "Hapus juga folder data (${DATA_DIR}) beserta database & filestore? [y/N]: " > /dev/tty
+    printf "Also delete data directory (${DATA_DIR}) including databases & filestore? [y/N]: " > /dev/tty
     IFS= read -r DEL_ANS < /dev/tty || DEL_ANS=""
     case "$DEL_ANS" in
         y|Y|yes|YES) REMOVE_DATA="true" ;;
@@ -89,21 +89,21 @@ fi
 if [ "$AUTO_YES" = "false" ] && [ -r /dev/tty ]; then
     echo ""
     if [ "$MODE" = "panel" ]; then
-        echo "Aksi: Menghapus container 'runodoo' & image '${IMAGE_NAME}' (Odoo apps & data tetap aman)."
+        echo "Action: Removing 'runodoo' container & '${IMAGE_NAME}' image (Odoo apps & data remain intact)."
     else
-        echo "Aksi: Menghapus 'runodoo' + SEMUA container RunOdoo (Odoo, PostgreSQL, Nginx, Monitoring, pgAdmin) + network '${NETWORK_NAME}'."
+        echo "Action: Removing 'runodoo' + ALL RunOdoo-managed containers (Odoo, PostgreSQL, Nginx, Monitoring, pgAdmin) + '${NETWORK_NAME}' network."
         if [ "$REMOVE_DATA" = "true" ]; then
-            echo "PERINGATAN: Folder data '${DATA_DIR}' JUGA AKAN DIHAPUS PERMANEN!"
+            echo "WARNING: Data directory '${DATA_DIR}' WILL ALSO BE PERMANENTLY DELETED!"
         else
-            echo "Folder data '${DATA_DIR}' tetap disimpan."
+            echo "Data directory '${DATA_DIR}' will be preserved."
         fi
     fi
-    printf "Lanjutkan uninstall? [y/N]: " > /dev/tty
+    printf "Proceed with uninstall? [y/N]: " > /dev/tty
     IFS= read -r CONFIRM < /dev/tty || CONFIRM=""
     case "$CONFIRM" in
         y|Y|yes|YES) ;;
         *)
-            echo "Uninstall dibatalkan."
+            echo "Uninstall cancelled."
             exit 0
             ;;
     esac
@@ -124,8 +124,8 @@ if [ "$MODE" = "panel" ]; then
         $DOCKER_CMD rmi "${IMAGE_NAME}" >/dev/null 2>&1 || true
     fi
     echo ""
-    echo "RunOdoo Control Panel berhasil di-uninstall."
-    echo "Container Odoo, PostgreSQL, Nginx, dan data di ${DATA_DIR} tidak diubah."
+    echo "RunOdoo Control Panel has been uninstalled."
+    echo "Odoo, PostgreSQL, Nginx containers and data in ${DATA_DIR} were left untouched."
     exit 0
 fi
 
@@ -163,4 +163,4 @@ if [ "$REMOVE_DATA" = "true" ]; then
 fi
 
 echo ""
-echo "Uninstall selesai."
+echo "Uninstall complete."
