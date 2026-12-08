@@ -13,7 +13,8 @@ DEFAULT_PASS="${RUNODOO_DEFAULT_PASSWORD:-runodoo123}"
 IMAGE_NAME="${RUNODOO_IMAGE:-runodoo:latest}"
 
 echo "=========================================="
-echo "   RunOdoo Control Panel Installer"
+echo "   RunOdoo Community Control Panel Installer"
+echo "   Edition: Community"
 echo "=========================================="
 
 # 1. Detect OS (Google COS vs Standard Linux)
@@ -187,8 +188,9 @@ SERVER_IP=$(hostname -I 2>/dev/null | awk '{print $1}')
 
 echo ""
 echo "=========================================="
-echo " RunOdoo is now running!"
+echo " RunOdoo Community is now running!"
 echo "=========================================="
+echo " Edition   : Community"
 echo " Panel URL : http://${SERVER_IP}:${PANEL_PORT}"
 echo " Password  : ${DEFAULT_PASS}"
 echo ""
