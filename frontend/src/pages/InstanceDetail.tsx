@@ -82,6 +82,7 @@ export function InstanceDetail({
   const busy = busyAction !== null
   const [deploy, setDeploy] = useState<DeployProgress | null>(null)
   const [hideDeployCard, setHideDeployCard] = useState(false)
+  const [showRedeployConfirm, setShowRedeployConfirm] = useState(false)
   const [showCleanModal, setShowCleanModal] = useState(false)
   const [cleanMode, setCleanMode] = useState<CleanMissingMode>('custom')
   const [cleanResult, setCleanResult] = useState<{
@@ -750,29 +751,15 @@ export function InstanceDetail({
               </a>
             )
           })()}
-          {(inst.status === 'not_found' || deploy?.status === 'failed') && deploy?.status !== 'deploying' && (
+          {deploy?.status !== 'deploying' && (
             <button
               disabled={busy}
-              onClick={async () => {
-                setBusyAction('redeploy')
-                try {
-                  await api.redeployInstance(inst.id)
-                  setHideDeployCard(false)
-                  setDeploy({
-                    instanceId: inst.id,
-                    status: 'deploying',
-                    step: `Re-deploying ${inst.name}...`,
-                    percent: 5,
-                    logs: [],
-                  })
-                  notify(`Re-deploying ${inst.name}...`)
-                } catch (err) {
-                  notify(err instanceof Error ? err.message : 'Redeploy failed', 'error')
-                } finally {
-                  setBusyAction(null)
-                }
-              }}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#714B67] px-3 py-2 text-sm font-semibold text-white hover:bg-[#5c3c54] disabled:opacity-60 cursor-pointer"
+              onClick={() => setShowRedeployConfirm(true)}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-semibold disabled:opacity-60 cursor-pointer ${
+                inst.status === 'not_found' || deploy?.status === 'failed'
+                  ? 'bg-[#714B67] text-white hover:bg-[#5c3c54]'
+                  : 'border border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
+              }`}
             >
               {busyAction === 'redeploy' ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
               Redeploy
@@ -2724,6 +2711,61 @@ export function InstanceDetail({
               className="rounded-lg bg-[#714B67] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#5c3c54] cursor-pointer"
             >
               {cleanMode === 'stalled' ? 'Check Stalled Modules' : 'Jalankan Clean Missing Apps'}
+            </button>
+          </div>
+        </div>
+      </Modal>
+      <Modal
+        open={showRedeployConfirm}
+        onClose={() => !busy && setShowRedeployConfirm(false)}
+        title={`Redeploy "${inst.name}"?`}
+        maxWidth="max-w-md"
+      >
+        <div className="space-y-4">
+          <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800 space-y-1">
+            <div className="font-semibold text-sm">Peringatan Redeploy</div>
+            <p>
+              Proses ini akan membuat ulang container Odoo (<code className="font-mono">{inst.containerName}</code>),
+              menulis ulang <code className="font-mono">odoo.conf</code>, dan me-restart layanan (akan ada downtime singkat).
+              Database &amp; data filestore tetap aman.
+            </p>
+          </div>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => setShowRedeployConfirm(false)}
+              className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={async () => {
+                setBusyAction('redeploy')
+                try {
+                  await api.redeployInstance(inst.id)
+                  setShowRedeployConfirm(false)
+                  setHideDeployCard(false)
+                  setDeploy({
+                    instanceId: inst.id,
+                    status: 'deploying',
+                    step: `Re-deploying ${inst.name}...`,
+                    percent: 5,
+                    logs: [],
+                  })
+                  notify(`Re-deploying ${inst.name}...`)
+                } catch (err) {
+                  notify(err instanceof Error ? err.message : 'Redeploy failed', 'error')
+                } finally {
+                  setBusyAction(null)
+                }
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#714B67] px-4 py-2 text-sm font-semibold text-white hover:bg-[#5c3c54] disabled:opacity-60 cursor-pointer"
+            >
+              {busyAction === 'redeploy' ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
+              Ya, Redeploy Sekarang
             </button>
           </div>
         </div>
