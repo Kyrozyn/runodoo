@@ -8,9 +8,23 @@ import (
 	"path/filepath"
 	"syscall"
 	"time"
+	"unsafe"
 
 	"github.com/runodoo/runodoo/internal/models"
 )
+
+// alignedBlock allocates a byte slice of the given size whose starting address
+// is aligned to align bytes (required by Linux O_DIRECT I/O).
+//
+//go:noinline
+func alignedBlock(size, align int) []byte {
+	raw := make([]byte, size+align)
+	offset := int(uintptr(unsafe.Pointer(&raw[0])) & uintptr(align-1))
+	if offset != 0 {
+		offset = align - offset
+	}
+	return raw[offset : offset+size]
+}
 
 // RunDiskBenchmark measures sequential read/write MB/s and random 4K read/write IOPS on dataDir.
 func RunDiskBenchmark(dataDir string) (*models.DiskBenchmark, error) {
@@ -48,17 +62,34 @@ func RunDiskBenchmark(dataDir string) (*models.DiskBenchmark, error) {
 	}
 
 	// 2. Sequential Read MB/s (attempt O_DIRECT to bypass OS page cache)
+	readDirect := true
 	rf, err := os.OpenFile(benchFile, os.O_RDONLY|syscall.O_DIRECT, 0)
 	if err != nil {
+		readDirect = false
 		rf, err = os.Open(benchFile)
 		if err != nil {
 			return nil, fmt.Errorf("benchmark read open failed: %w", err)
 		}
 	}
-	readBuf := make([]byte, blockSize)
+	readBuf := alignedBlock(blockSize, ioSize)
+	var totalBytesRead int64
 	rStart := time.Now()
 	for i := 0; i < totalMB; i++ {
-		if _, err := rf.Read(readBuf); err != nil {
+		n, err := rf.Read(readBuf)
+		totalBytesRead += int64(n)
+		if err != nil {
+			if i == 0 && readDirect {
+				rf.Close()
+				readDirect = false
+				rf, err = os.Open(benchFile)
+				if err != nil {
+					return nil, fmt.Errorf("benchmark read fallback open failed: %w", err)
+				}
+				rStart = time.Now()
+				totalBytesRead = 0
+				i = -1
+				continue
+			}
 			break
 		}
 	}
@@ -67,13 +98,13 @@ func RunDiskBenchmark(dataDir string) (*models.DiskBenchmark, error) {
 	if rElapsed <= 0 {
 		rElapsed = 0.001
 	}
-	readMBps := int64(float64(totalMB) / rElapsed)
+	readMBps := int64(float64(totalBytesRead) / (1024 * 1024) / rElapsed)
 	if readMBps < 1 {
 		readMBps = 1
 	}
 
 	maxSlots := int64((totalMB * blockSize) / ioSize)
-	ioBuf := make([]byte, ioSize)
+	ioBuf := alignedBlock(ioSize, ioSize)
 	copy(ioBuf, buf[:ioSize])
 
 	// 3. Random 4KB Write IOPS (O_SYNC, bounded to 750ms or 1000 ops)
@@ -101,8 +132,10 @@ func RunDiskBenchmark(dataDir string) (*models.DiskBenchmark, error) {
 	}
 
 	// 4. Random 4KB Read IOPS (attempt O_DIRECT, bounded to 750ms or 5000 ops)
+	randReadDirect := true
 	rrf, err := os.OpenFile(benchFile, os.O_RDONLY|syscall.O_DIRECT, 0)
 	if err != nil {
+		randReadDirect = false
 		rrf, err = os.Open(benchFile)
 		if err != nil {
 			return nil, fmt.Errorf("benchmark random read open failed: %w", err)
@@ -113,6 +146,16 @@ func RunDiskBenchmark(dataDir string) (*models.DiskBenchmark, error) {
 	for rOps < 5000 && time.Since(rrStart) < 750*time.Millisecond {
 		slot, _ := rand.Int(rand.Reader, big.NewInt(maxSlots))
 		if _, err := rrf.ReadAt(ioBuf, slot.Int64()*ioSize); err != nil {
+			if rOps == 0 && randReadDirect {
+				rrf.Close()
+				randReadDirect = false
+				rrf, err = os.Open(benchFile)
+				if err != nil {
+					return nil, fmt.Errorf("benchmark random read fallback open failed: %w", err)
+				}
+				rrStart = time.Now()
+				continue
+			}
 			break
 		}
 		rOps++
