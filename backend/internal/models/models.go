@@ -211,9 +211,11 @@ type BackupJob struct {
 	EtaSeconds       int64           `json:"etaSeconds,omitempty"`
 	Logs             []string        `json:"logs,omitempty"`
 	ScheduleID       string          `json:"scheduleId,omitempty"`
-	Retention    int             `json:"retention,omitempty"`
-	Neutralize   bool            `json:"neutralize,omitempty"`
-	ZipPath      string          `json:"-"`
+	Retention         int             `json:"retention,omitempty"`
+	Neutralize        bool            `json:"neutralize,omitempty"`
+	SkipIndexes       bool            `json:"skipIndexes,omitempty"`
+	SkipUniqueIndexes bool            `json:"skipUniqueIndexes,omitempty"`
+	ZipPath           string          `json:"-"`
 	CleanupZip   bool            `json:"-"`
 	CreatedAt    time.Time       `json:"createdAt"`
 	StartedAt    *time.Time      `json:"startedAt,omitempty"`

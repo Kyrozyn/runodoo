@@ -32,6 +32,7 @@ import type { AddonModule, AddonRepo, BackupJob, ContainerStats, DBMode, Databas
 import { formatBytes, Modal, StatusBadge } from '../components/UI'
 import { formatEta } from './BackupJobDetail'
 import { CreateDatabaseModal } from '../components/CreateDatabaseModal'
+import { RestoreIndexOptions, type IndexSkipState } from '../components/RestoreIndexOptions'
 import { ContainerTerminal } from '../components/ContainerTerminal'
 import { MonitoringTab } from '../components/MonitoringTab'
 import { DatabaseManagerTab } from '../components/DatabaseManagerTab'
@@ -67,6 +68,7 @@ export function InstanceDetail({
   const [installDbMode, setInstallDbMode] = useState<DBMode>('shared')
   const [restoreDbName, setRestoreDbName] = useState('')
   const [restoreFile, setRestoreFile] = useState<File | null>(null)
+  const [restoreIndexOpts, setRestoreIndexOpts] = useState<IndexSkipState>({ skipIndexes: false, skipUniqueIndexes: false })
   const [uploadProgress, setUploadProgress] = useState<{
     loaded: number
     total: number
@@ -2505,12 +2507,13 @@ export function InstanceDetail({
             try {
               const job = await api.uploadRestoreBackup(inst.id, target, restoreFile, (p) => {
                 setUploadProgress(p)
-              })
+              }, false, restoreIndexOpts)
               setRestoreJob(job)
               notify(`Upload complete! Restore queued for "${target}"`)
               setShowRestoreDb(false)
               setRestoreDbName('')
               setRestoreFile(null)
+              setRestoreIndexOpts({ skipIndexes: false, skipUniqueIndexes: false })
               setUploadProgress(null)
               if (onOpenJob) {
                 onOpenJob(job.id)
@@ -2578,6 +2581,12 @@ export function InstanceDetail({
               className="w-full rounded-lg border border-slate-300 p-2 text-sm disabled:opacity-60"
             />
           </div>
+
+          <RestoreIndexOptions
+            value={restoreIndexOpts}
+            disabled={busyAction === 'restore-db'}
+            onChange={setRestoreIndexOpts}
+          />
 
           {uploadProgress && (
             <div className="space-y-1.5 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs">

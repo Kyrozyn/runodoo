@@ -380,23 +380,38 @@ export const api = {
     request<BackupJob>(`/api/backup-jobs/${encodeURIComponent(id)}/cancel`, { method: 'POST' }),
   clearBackupJobs: () => request<{ ok: boolean }>('/api/backup-jobs', { method: 'DELETE' }),
   downloadBackupUrl: (id: string) => `/api/backups/${id}/download?token=${encodeURIComponent(getToken() || '')}`,
-  restoreBackup: (id: string, instanceId: string, targetDbName: string, neutralize = false) =>
+  restoreBackup: (
+    id: string,
+    instanceId: string,
+    targetDbName: string,
+    neutralize = false,
+    options?: { skipIndexes?: boolean; skipUniqueIndexes?: boolean }
+  ) =>
     request<BackupJob>(`/api/backups/${id}/restore`, {
       method: 'POST',
-      body: JSON.stringify({ instanceId, targetDbName, neutralize }),
+      body: JSON.stringify({
+        instanceId,
+        targetDbName,
+        neutralize,
+        skipIndexes: !!options?.skipIndexes,
+        skipUniqueIndexes: !!options?.skipUniqueIndexes,
+      }),
     }),
   uploadRestoreBackup: (
     instanceId: string,
     targetDbName: string,
     file: File,
     onProgress?: (p: { loaded: number; total: number; pct: number; speedBps: number; etaSeconds: number }) => void,
-    neutralize = false
+    neutralize = false,
+    options?: { skipIndexes?: boolean; skipUniqueIndexes?: boolean }
   ) =>
     new Promise<BackupJob>((resolve, reject) => {
       const fd = new FormData()
       fd.append('instanceId', instanceId)
       fd.append('targetDbName', targetDbName)
       fd.append('neutralize', neutralize ? 'true' : 'false')
+      fd.append('skipIndexes', options?.skipIndexes ? 'true' : 'false')
+      fd.append('skipUniqueIndexes', options?.skipUniqueIndexes ? 'true' : 'false')
       fd.append('file', file)
 
       const xhr = new XMLHttpRequest()

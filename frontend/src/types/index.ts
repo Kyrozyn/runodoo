@@ -234,6 +234,8 @@ export interface BackupJob {
   logs?: string[]
   scheduleId?: string
   neutralize?: boolean
+  skipIndexes?: boolean
+  skipUniqueIndexes?: boolean
   createdAt: string
   startedAt?: string
   finishedAt?: string

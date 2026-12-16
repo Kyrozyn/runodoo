@@ -177,11 +177,12 @@ func (m *Manager) EnqueueBackup(inst models.OdooInstance, dbName, source, schedu
 }
 
 // EnqueueRestore adds a restore job to the FIFO queue and returns immediately.
-func (m *Manager) EnqueueRestore(inst models.OdooInstance, zipPath, targetDBName, source, backupID, fileName string, cleanupZip, neutralize bool) (*models.BackupJob, error) {
+func (m *Manager) EnqueueRestore(inst models.OdooInstance, zipPath, targetDBName, source, backupID, fileName string, cleanupZip bool, opts RestoreOptions) (*models.BackupJob, error) {
+	opts = opts.normalize()
 	if strings.TrimSpace(targetDBName) == "" {
 		return nil, fmt.Errorf("target database name is required")
 	}
-	if neutralize {
+	if opts.Neutralize {
 		checkCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		if err := m.db.EnsureOdooRunning(checkCtx, inst); err != nil {
@@ -192,20 +193,22 @@ func (m *Manager) EnqueueRestore(inst models.OdooInstance, zipPath, targetDBName
 		source = "restore"
 	}
 	job := models.BackupJob{
-		ID:           randomID(),
-		Type:         models.BackupJobRestore,
-		Source:       source,
-		Status:       models.BackupJobQueued,
-		InstanceID:   inst.ID,
-		InstanceName: inst.Name,
-		DBName:       strings.TrimSpace(targetDBName),
-		BackupID:     backupID,
-		FileName:     fileName,
-		Step:         "Queued",
-		Neutralize:   neutralize,
-		ZipPath:      zipPath,
-		CleanupZip:   cleanupZip,
-		CreatedAt:    time.Now(),
+		ID:                randomID(),
+		Type:              models.BackupJobRestore,
+		Source:            source,
+		Status:            models.BackupJobQueued,
+		InstanceID:        inst.ID,
+		InstanceName:      inst.Name,
+		DBName:            strings.TrimSpace(targetDBName),
+		BackupID:          backupID,
+		FileName:          fileName,
+		Step:              "Queued",
+		Neutralize:        opts.Neutralize,
+		SkipIndexes:       opts.SkipIndexes,
+		SkipUniqueIndexes: opts.SkipUniqueIndexes,
+		ZipPath:           zipPath,
+		CleanupZip:        cleanupZip,
+		CreatedAt:         time.Now(),
 	}
 	if err := m.enqueueJob(job); err != nil {
 		return nil, err
@@ -459,7 +462,11 @@ func (m *Manager) executeJob(jobID string) {
 				}
 			})
 		}
-		err := m.restoreBackupWithProgress(ctx, inst, job.ZipPath, job.DBName, job.Neutralize, onProgress)
+		err := m.restoreBackupWithProgress(ctx, inst, job.ZipPath, job.DBName, RestoreOptions{
+			Neutralize:        job.Neutralize,
+			SkipIndexes:       job.SkipIndexes,
+			SkipUniqueIndexes: job.SkipUniqueIndexes,
+		}, onProgress)
 		if err != nil {
 			if errors.Is(ctx.Err(), context.Canceled) && job.DBName != "" {
 				termCtx, termCancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -802,14 +809,15 @@ type restoreProgress struct {
 
 // RestoreBackup restores a .zip, .sql, or .dump/.backup file into targetDBName.
 func (m *Manager) RestoreBackup(ctx context.Context, inst models.OdooInstance, archivePath, targetDBName string) error {
-	return m.restoreBackupWithProgress(ctx, inst, archivePath, targetDBName, false, nil)
+	return m.restoreBackupWithProgress(ctx, inst, archivePath, targetDBName, RestoreOptions{}, nil)
 }
 
-func (m *Manager) restoreBackupWithProgress(ctx context.Context, inst models.OdooInstance, archivePath, targetDBName string, neutralize bool, onProgress func(restoreProgress)) error {
+func (m *Manager) restoreBackupWithProgress(ctx context.Context, inst models.OdooInstance, archivePath, targetDBName string, opts RestoreOptions, onProgress func(restoreProgress)) error {
+	opts = opts.normalize()
 	if targetDBName == "" {
 		return fmt.Errorf("target database name is required")
 	}
-	if neutralize {
+	if opts.Neutralize {
 		if err := m.db.EnsureOdooRunning(ctx, inst); err != nil {
 			return fmt.Errorf("cannot start restore with neutralization: %w", err)
 		}
@@ -910,7 +918,14 @@ func (m *Manager) restoreBackupWithProgress(ctx context.Context, inst models.Odo
 		}
 		defer f.Close()
 
-		cr := &countingReader{r: f}
+		var sqlReader io.Reader = f
+		if opts.SkipIndexes || opts.SkipUniqueIndexes {
+			addLog("Filtering index statements from SQL dump...")
+			sqlReader = newFilteredSQLReader(f, opts.SkipIndexes, opts.SkipUniqueIndexes, func(n int64) {
+				addLog(fmt.Sprintf("Skipped %d index statement(s) from SQL dump.", n))
+			})
+		}
+		cr := &countingReader{r: sqlReader}
 		started := time.Now()
 		doneCh := make(chan struct{})
 		go func() {
@@ -1180,10 +1195,33 @@ func (m *Manager) restoreBackupWithProgress(ctx context.Context, inst models.Odo
 				},
 			}
 			mw := io.MultiWriter(&outBuf, lw)
+			pgRestoreArgs := []string{"pg_restore", "--no-owner", "-v", "-U", pgUser, "-d", targetDBName}
+			if tocErr == nil && tocCode == 0 && (opts.SkipIndexes || opts.SkipUniqueIndexes) {
+				var uniqueNames map[string]bool
+				if !opts.SkipUniqueIndexes {
+					schemaOut, schemaCode, schemaErr := m.docker.Exec(ctx, inst.DBContainerName, []string{
+						"pg_restore", "-s", pgContainerTempPath,
+					}, pgEnv)
+					if schemaErr == nil && schemaCode == 0 {
+						uniqueNames = extractUniqueIndexNames(schemaOut)
+					}
+				}
+				filteredTOC, skipped := filterPGRestoreTOC(tocOut, uniqueNames, opts.SkipIndexes, opts.SkipUniqueIndexes)
+				if skipped > 0 {
+					tocName := "runodoo_toc_" + randomID() + ".lst"
+					hostTOCPath := filepath.Join(pgHostTempDir, tocName)
+					if wErr := os.WriteFile(hostTOCPath, []byte(filteredTOC), 0o600); wErr == nil {
+						defer os.Remove(hostTOCPath)
+						pgRestoreArgs = append(pgRestoreArgs, "-L", "/var/lib/postgresql/data/"+tocName)
+						totalItems = countTOCItems(filteredTOC)
+						addLog(fmt.Sprintf("Skipping %d index(es) from pg_restore TOC.", skipped))
+					}
+				}
+			}
+			pgRestoreArgs = append(pgRestoreArgs, pgContainerTempPath)
+
 			setStep("Restoring PostgreSQL dump (pg_restore)...")
-			code, err := m.docker.ExecStreamCombined(ctx, inst.DBContainerName, []string{
-				"pg_restore", "--no-owner", "-v", "-U", pgUser, "-d", targetDBName, pgContainerTempPath,
-			}, pgEnv, mw)
+			code, err := m.docker.ExecStreamCombined(ctx, inst.DBContainerName, pgRestoreArgs, pgEnv, mw)
 			close(doneCh)
 			lw.Flush()
 			emit(curProg.Step, totalBytes, curProg.ProcessedBytes, curProg.ProgressPct, curProg.SpeedBytesPerSec, curProg.EtaSeconds)
@@ -1237,7 +1275,7 @@ END$$;`, inst.DBUser, inst.DBUser)
 		}
 	}
 
-	if neutralize {
+	if opts.Neutralize {
 		setStep("Neutralizing database...")
 		if err := m.db.NeutralizeDatabase(ctx, inst, targetDBName); err != nil {
 			return fmt.Errorf("database restored, but neutralization failed: %w", err)

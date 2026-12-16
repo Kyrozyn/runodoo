@@ -1673,9 +1673,11 @@ func (s *Server) handleDownloadBackup(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	var body struct {
-		InstanceID   string `json:"instanceId"`
-		TargetDBName string `json:"targetDbName"`
-		Neutralize   bool   `json:"neutralize"`
+		InstanceID        string `json:"instanceId"`
+		TargetDBName      string `json:"targetDbName"`
+		Neutralize        bool   `json:"neutralize"`
+		SkipIndexes       bool   `json:"skipIndexes"`
+		SkipUniqueIndexes bool   `json:"skipUniqueIndexes"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid request body")
@@ -1709,7 +1711,11 @@ func (s *Server) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 		targetDB = backupRec.DBName
 	}
 
-	job, err := s.backup.EnqueueRestore(inst, backupRec.FilePath, targetDB, "restore", backupRec.ID, backupRec.FileName, false, body.Neutralize)
+	job, err := s.backup.EnqueueRestore(inst, backupRec.FilePath, targetDB, "restore", backupRec.ID, backupRec.FileName, false, backup.RestoreOptions{
+		Neutralize:        body.Neutralize,
+		SkipIndexes:       body.SkipIndexes,
+		SkipUniqueIndexes: body.SkipUniqueIndexes,
+	})
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
@@ -1729,6 +1735,8 @@ func (s *Server) handleUploadRestoreBackup(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	neutralize := r.FormValue("neutralize") == "true" || r.FormValue("neutralize") == "1"
+	skipIndexes := r.FormValue("skipIndexes") == "true" || r.FormValue("skipIndexes") == "1"
+	skipUniqueIndexes := r.FormValue("skipUniqueIndexes") == "true" || r.FormValue("skipUniqueIndexes") == "1"
 	inst, ok := s.store.FindInstance(instanceID)
 	if !ok {
 		writeErr(w, http.StatusNotFound, "instance not found")
@@ -1765,7 +1773,11 @@ func (s *Server) handleUploadRestoreBackup(w http.ResponseWriter, r *http.Reques
 	}
 	tmp.Close()
 
-	job, err := s.backup.EnqueueRestore(inst, tmpPath, targetDB, "upload-restore", "", hdr.Filename, true, neutralize)
+	job, err := s.backup.EnqueueRestore(inst, tmpPath, targetDB, "upload-restore", "", hdr.Filename, true, backup.RestoreOptions{
+		Neutralize:        neutralize,
+		SkipIndexes:       skipIndexes,
+		SkipUniqueIndexes: skipUniqueIndexes,
+	})
 	if err != nil {
 		_ = os.Remove(tmpPath)
 		writeErr(w, http.StatusBadRequest, err.Error())

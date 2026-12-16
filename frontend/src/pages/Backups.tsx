@@ -3,6 +3,7 @@ import { Archive, Calendar, CheckCircle2, Clock, Download, Loader2, Plus, Rotate
 import { api } from '../api/client'
 import type { BackupJob, BackupRecord, BackupSchedule, DatabaseInfo, OdooInstance } from '../types'
 import { formatBytes, Modal } from '../components/UI'
+import { RestoreIndexOptions, type IndexSkipState } from '../components/RestoreIndexOptions'
 
 const CRON_TEMPLATES = [
   { label: 'Every 15 minutes', cron: '*/15 * * * *' },
@@ -45,8 +46,10 @@ export function Backups({
   const [restoreInstId, setRestoreInstId] = useState('')
   const [restoreDbName, setRestoreDbName] = useState('')
   const [restoreNeutralize, setRestoreNeutralize] = useState(false)
+  const [restoreIndexOpts, setRestoreIndexOpts] = useState<IndexSkipState>({ skipIndexes: false, skipUniqueIndexes: false })
   const [uploadFile, setUploadFile] = useState<File | null>(null)
   const [uploadNeutralize, setUploadNeutralize] = useState(false)
+  const [uploadIndexOpts, setUploadIndexOpts] = useState<IndexSkipState>({ skipIndexes: false, skipUniqueIndexes: false })
   const [cronExpr, setCronExpr] = useState('0 2 * * *')
   const [retention, setRetention] = useState(7)
 
@@ -146,12 +149,13 @@ export function Backups({
     if (!uploadFile) return
     setBusy(true)
     try {
-      await api.uploadRestoreBackup(instId, dbName.trim(), uploadFile, undefined, uploadNeutralize)
+      await api.uploadRestoreBackup(instId, dbName.trim(), uploadFile, undefined, uploadNeutralize, uploadIndexOpts)
       notify(`Restore queued for "${dbName.trim()}"! Check Backup Jobs below for progress.`)
       setShowUpload(false)
       setDbName('')
       setUploadFile(null)
       setUploadNeutralize(false)
+      setUploadIndexOpts({ skipIndexes: false, skipUniqueIndexes: false })
       load()
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Failed queueing restore', 'error')
@@ -165,10 +169,11 @@ export function Backups({
     if (!restoreTarget || !restoreInstId) return
     setBusy(true)
     try {
-      await api.restoreBackup(restoreTarget.id, restoreInstId, restoreDbName.trim(), restoreNeutralize)
+      await api.restoreBackup(restoreTarget.id, restoreInstId, restoreDbName.trim(), restoreNeutralize, restoreIndexOpts)
       notify(`Restore queued for "${restoreDbName.trim()}"! Check Backup Jobs below for progress.`)
       setRestoreTarget(null)
       setRestoreNeutralize(false)
+      setRestoreIndexOpts({ skipIndexes: false, skipUniqueIndexes: false })
       load()
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Failed queueing restore', 'error')
@@ -395,6 +400,7 @@ export function Backups({
                         setRestoreInstId(instances.some((i) => i.id === b.instanceId) ? b.instanceId : instances[0]?.id || '')
                         setRestoreDbName(b.dbName)
                         setRestoreNeutralize(false)
+                        setRestoreIndexOpts({ skipIndexes: false, skipUniqueIndexes: false })
                       }}
                       className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-xs font-medium text-indigo-700 hover:bg-indigo-100 cursor-pointer"
                     >
@@ -513,8 +519,9 @@ export function Backups({
               <strong>Neutralize database (Dev / Staging)</strong> — menonaktifkan scheduled actions (cron), mail server, dan payment providers setelah restore (container Odoo harus sedang berjalan).
             </span>
           </label>
+          <RestoreIndexOptions value={uploadIndexOpts} disabled={busy} onChange={setUploadIndexOpts} />
           <div className="flex justify-end gap-2">
-            <button type="button" onClick={() => { setShowUpload(false); setUploadNeutralize(false) }} className="rounded-lg border border-slate-300 px-4 py-2 text-sm cursor-pointer">Cancel</button>
+            <button type="button" onClick={() => { setShowUpload(false); setUploadNeutralize(false); setUploadIndexOpts({ skipIndexes: false, skipUniqueIndexes: false }) }} className="rounded-lg border border-slate-300 px-4 py-2 text-sm cursor-pointer">Cancel</button>
             <button type="submit" disabled={busy} className="rounded-lg bg-[#714B67] px-4 py-2 text-sm font-semibold text-white cursor-pointer">{busy ? 'Restoring...' : 'Restore Now'}</button>
           </div>
         </form>
@@ -559,8 +566,9 @@ export function Backups({
               <strong>Neutralize database (Dev / Staging)</strong> — menonaktifkan scheduled actions (cron), mail server, dan payment providers setelah restore (container Odoo harus sedang berjalan).
             </span>
           </label>
+          <RestoreIndexOptions value={restoreIndexOpts} disabled={busy} onChange={setRestoreIndexOpts} />
           <div className="flex justify-end gap-2">
-            <button type="button" onClick={() => { setRestoreTarget(null); setRestoreNeutralize(false) }} className="rounded-lg border border-slate-300 px-4 py-2 text-sm cursor-pointer">Cancel</button>
+            <button type="button" onClick={() => { setRestoreTarget(null); setRestoreNeutralize(false); setRestoreIndexOpts({ skipIndexes: false, skipUniqueIndexes: false }) }} className="rounded-lg border border-slate-300 px-4 py-2 text-sm cursor-pointer">Cancel</button>
             <button type="submit" disabled={busy || !restoreInstId || !restoreDbName.trim()} className="rounded-lg bg-[#714B67] px-4 py-2 text-sm font-semibold text-white disabled:opacity-60 cursor-pointer">{busy ? 'Restoring...' : 'Confirm Restore'}</button>
           </div>
         </form>
