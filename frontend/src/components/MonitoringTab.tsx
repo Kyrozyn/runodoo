@@ -18,7 +18,7 @@ import {
   Trash2,
 } from 'lucide-react'
 import { api } from '../api/client'
-import type { DomainConfig, MonitoringStatus, OdooInstance, PanelSettings } from '../types'
+import type { DomainConfig, MonitoringStatus, OdooInstance, PanelSettings, StackInstallProgress } from '../types'
 import { copyToClipboard } from '../utils/clipboard'
 import { StatusBadge } from './UI'
 
@@ -54,6 +54,7 @@ export function MonitoringTab({
   const [instPass, setInstPass] = useState('')
   const [instAnon, setInstAnon] = useState(false)
   const [installLog, setInstallLog] = useState('')
+  const [installProgress, setInstallProgress] = useState<StackInstallProgress | null>(null)
   const installLogRef = useRef<HTMLPreElement | null>(null)
 
   // Domain & Port edit state
@@ -81,9 +82,18 @@ export function MonitoringTab({
   const load = async () => {
     setLoading(true)
     try {
-      const res = await api.monitoringStatus(instance.id)
+      const [res, prog] = await Promise.all([
+        api.monitoringStatus(instance.id),
+        api.monitoringInstallStatus(instance.id).catch(() => null),
+      ])
       setStatus(res)
       syncFormFromStatus(res)
+      if (prog && prog.status !== 'idle') {
+        setInstallProgress(prog)
+        setInstallLog(prog.logs || '')
+      } else {
+        setInstallProgress(null)
+      }
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Failed loading monitoring status', 'error')
     } finally {
@@ -95,6 +105,33 @@ export function MonitoringTab({
     load()
   }, [instance.id])
 
+  useEffect(() => {
+    if (installProgress?.status !== 'deploying') return
+    let active = true
+    const timer = setInterval(async () => {
+      try {
+        const prog = await api.monitoringInstallStatus(instance.id)
+        if (!active) return
+        setInstallProgress(prog)
+        setInstallLog(prog.logs || '')
+        if (prog.status !== 'deploying') {
+          clearInterval(timer)
+          if (prog.status === 'done') {
+            await load()
+            notify('Prometheus & Grafana stack installed and running!')
+          } else if (prog.status === 'failed') {
+            notify(prog.error || 'Failed installing monitoring stack', 'error')
+          }
+        }
+      } catch {
+        // ignore transient poll errors
+      }
+    }, 1500)
+    return () => {
+      active = false
+      clearInterval(timer)
+    }
+  }, [installProgress?.status, instance.id])
   useEffect(() => {
     if (installLogRef.current) {
       installLogRef.current.scrollTop = installLogRef.current.scrollHeight
@@ -109,21 +146,17 @@ export function MonitoringTab({
       const domains: DomainConfig[] = instCustomDomain.trim()
         ? [{ domain: instCustomDomain.trim(), hasSsl: false, forceHttps: false }]
         : []
-      await api.monitoringInstallStream(
-        instance.id,
-        {
-          exposePort: instExposePort,
-          httpPort: parseInt(instPort, 10) || 3001,
-          useRootSubdomain: instRootSub,
-          domains,
-          grafanaUser: instUser.trim() || 'admin',
-          grafanaPassword: instPass.trim(),
-          allowAnonymous: instAnon,
-        },
-        (chunk) => setInstallLog((prev) => prev + chunk)
-      )
-      await load()
-      notify('Prometheus & Grafana stack installed and running!')
+      const prog = await api.monitoringInstallAsync(instance.id, {
+        exposePort: instExposePort,
+        httpPort: parseInt(instPort, 10) || 3001,
+        useRootSubdomain: instRootSub,
+        domains,
+        grafanaUser: instUser.trim() || 'admin',
+        grafanaPassword: instPass.trim(),
+        allowAnonymous: instAnon,
+      })
+      setInstallProgress(prog)
+      setInstallLog(prog.logs || '')
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Failed installing monitoring stack'
       setInstallLog((prev) => prev + `\nERROR: ${msg}\n`)
@@ -174,6 +207,7 @@ export function MonitoringTab({
     try {
       const res = await api.monitoringUninstall(instance.id, true)
       setStatus(res)
+      setInstallProgress(null)
       setInstallLog('')
       notify(`Monitoring stack for "${instance.name}" removed!`)
     } catch (err) {
@@ -278,6 +312,8 @@ export function MonitoringTab({
     status?.config.installed &&
     (status.grafanaStatus !== 'not_found' || status.prometheusStatus !== 'not_found')
 
+  const isInstalling = busy === 'install' || installProgress?.status === 'deploying'
+
   if (!isInstalled) {
     return (
       <form onSubmit={handleInstall} className="rounded-xl border border-slate-200 bg-white p-6 space-y-5 max-w-2xl">
@@ -362,13 +398,19 @@ export function MonitoringTab({
           </label>
         </div>
 
+        {installProgress?.status === 'failed' && installProgress.error && (
+          <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+            <strong>Install gagal:</strong> {installProgress.error}
+          </div>
+        )}
+
         <button
           type="submit"
-          disabled={!!busy}
+          disabled={!!busy || isInstalling}
           className="inline-flex items-center gap-2 rounded-lg bg-[#714B67] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#5c3c54] disabled:opacity-60 cursor-pointer"
         >
-          {busy === 'install' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}
-          {busy === 'install' ? 'Pulling images & installing stack...' : 'Install Prometheus & Grafana'}
+          {isInstalling ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}
+          {isInstalling ? 'Pulling images & installing stack...' : 'Install Prometheus & Grafana'}
         </button>
 
         {installLog && (

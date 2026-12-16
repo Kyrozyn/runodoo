@@ -18,7 +18,7 @@ import {
   Trash2,
 } from 'lucide-react'
 import { api } from '../api/client'
-import type { DomainConfig, OdooInstance, PGAdminStatus, PanelSettings } from '../types'
+import type { DomainConfig, OdooInstance, PGAdminStatus, PanelSettings, StackInstallProgress } from '../types'
 import { StatusBadge } from './UI'
 
 function resolveServiceUrl(raw: string): string {
@@ -52,6 +52,7 @@ export function DatabaseManagerTab({
   const [instEmail, setInstEmail] = useState('admin@runodoo.local')
   const [instPass, setInstPass] = useState('')
   const [installLog, setInstallLog] = useState('')
+  const [installProgress, setInstallProgress] = useState<StackInstallProgress | null>(null)
   const installLogRef = useRef<HTMLPreElement | null>(null)
 
   // Config edit state
@@ -77,9 +78,18 @@ export function DatabaseManagerTab({
   const load = async () => {
     setLoading(true)
     try {
-      const res = await api.pgadminStatus(instance.id)
+      const [res, prog] = await Promise.all([
+        api.pgadminStatus(instance.id),
+        api.pgadminInstallStatus(instance.id).catch(() => null),
+      ])
       setStatus(res)
       syncForm(res)
+      if (prog && prog.status !== 'idle') {
+        setInstallProgress(prog)
+        setInstallLog(prog.logs || '')
+      } else {
+        setInstallProgress(null)
+      }
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Failed loading pgAdmin status', 'error')
     } finally {
@@ -90,6 +100,34 @@ export function DatabaseManagerTab({
   useEffect(() => {
     load()
   }, [instance.id])
+
+  useEffect(() => {
+    if (installProgress?.status !== 'deploying') return
+    let active = true
+    const timer = setInterval(async () => {
+      try {
+        const prog = await api.pgadminInstallStatus(instance.id)
+        if (!active) return
+        setInstallProgress(prog)
+        setInstallLog(prog.logs || '')
+        if (prog.status !== 'deploying') {
+          clearInterval(timer)
+          if (prog.status === 'done') {
+            notify(`pgAdmin 4 deployed for ${instance.name}!`)
+            await load()
+          } else if (prog.status === 'failed') {
+            notify(prog.error || 'Failed deploying pgAdmin', 'error')
+          }
+        }
+      } catch {
+        // ignore transient poll errors
+      }
+    }, 1500)
+    return () => {
+      active = false
+      clearInterval(timer)
+    }
+  }, [installProgress?.status, instance.id])
 
   useEffect(() => {
     if (installLogRef.current) {
@@ -105,20 +143,16 @@ export function DatabaseManagerTab({
       const domains: DomainConfig[] = instCustomDomain.trim()
         ? [{ domain: instCustomDomain.trim(), hasSsl: false, forceHttps: false }]
         : []
-      await api.pgadminInstallStream(
-        instance.id,
-        {
-          exposePort: instExposePort,
-          httpPort: parseInt(instPort, 10) || 5050,
-          useRootSubdomain: instRootSub && !!settings?.rootDomain,
-          domains,
-          email: instEmail.trim() || 'admin@runodoo.local',
-          password: instPass.trim(),
-        },
-        (chunk) => setInstallLog((prev) => prev + chunk)
-      )
-      notify(`pgAdmin 4 deployed for ${instance.name}!`)
-      await load()
+      const prog = await api.pgadminInstallAsync(instance.id, {
+        exposePort: instExposePort,
+        httpPort: parseInt(instPort, 10) || 5050,
+        useRootSubdomain: instRootSub && !!settings?.rootDomain,
+        domains,
+        email: instEmail.trim() || 'admin@runodoo.local',
+        password: instPass.trim(),
+      })
+      setInstallProgress(prog)
+      setInstallLog(prog.logs || '')
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Failed deploying pgAdmin', 'error')
     } finally {
@@ -241,6 +275,8 @@ export function DatabaseManagerTab({
     try {
       const res = await api.pgadminUninstall(instance.id, true)
       setStatus(res)
+      setInstallProgress(null)
+      setInstallLog('')
       notify('pgAdmin uninstalled')
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Uninstall failed', 'error')
@@ -265,6 +301,8 @@ export function DatabaseManagerTab({
       ? `pgadmin.${settings.rootDomain}`
       : `pgadmin.${instance.name}.${settings.rootDomain}`
     : ''
+
+  const isInstalling = busy === 'install' || installProgress?.status === 'deploying'
 
   if (!installed) {
     return (
@@ -371,6 +409,12 @@ export function DatabaseManagerTab({
             </div>
           </div>
 
+          {installProgress?.status === 'failed' && installProgress.error && (
+            <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+              <strong>Deploy gagal:</strong> {installProgress.error}
+            </div>
+          )}
+
           {installLog && (
             <pre
               ref={installLogRef}
@@ -383,11 +427,11 @@ export function DatabaseManagerTab({
           <div className="flex justify-end">
             <button
               type="submit"
-              disabled={busy !== null}
+              disabled={busy !== null || isInstalling}
               className="inline-flex items-center gap-1.5 rounded-lg bg-[#714B67] px-4 py-2 text-sm font-semibold text-white hover:bg-[#5c3c54] disabled:opacity-60 cursor-pointer"
             >
-              {busy === 'install' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}
-              {busy === 'install' ? 'Deploying pgAdmin...' : 'Deploy pgAdmin'}
+              {isInstalling ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}
+              {isInstalling ? 'Deploying pgAdmin...' : 'Deploy pgAdmin'}
             </button>
           </div>
         </form>

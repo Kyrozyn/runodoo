@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/runodoo/runodoo/internal/config"
 	"github.com/runodoo/runodoo/internal/database"
@@ -23,15 +24,16 @@ import (
 const PGAdminImage = "dpage/pgadmin4:latest"
 
 type Manager struct {
-	cfg    *config.Config
-	store  *store.Store
-	docker *docker.Client
-	db     *database.Manager
-	proxy  *proxy.Manager
+	cfg      *config.Config
+	store    *store.Store
+	docker   *docker.Client
+	db       *database.Manager
+	proxy    *proxy.Manager
+	installs *models.InstallTracker
 }
 
 func NewManager(cfg *config.Config, st *store.Store, dc *docker.Client, db *database.Manager, px *proxy.Manager) *Manager {
-	return &Manager{cfg: cfg, store: st, docker: dc, db: db, proxy: px}
+	return &Manager{cfg: cfg, store: st, docker: dc, db: db, proxy: px, installs: models.NewInstallTracker()}
 }
 
 type PGAdminStatus struct {
@@ -344,6 +346,37 @@ func isValidPGAdminEmail(email string) bool {
 	return err == nil && addr.Address == email && strings.Contains(addr.Address, "@")
 }
 
+func installKeyFor(inst models.OdooInstance) string {
+	if isSharedMode(inst) {
+		return "shared"
+	}
+	return inst.ID
+}
+
+// StartInstall runs pgAdmin deployment in the background so progress and logs
+// survive page/tab navigation.
+func (m *Manager) StartInstall(inst models.OdooInstance, req InstallRequest) (models.StackInstallProgress, error) {
+	key := installKeyFor(inst)
+	prog, started := m.installs.Start(key, fmt.Sprintf("$ runodoo pgadmin install --instance %s\n", inst.Name))
+	if !started {
+		return prog, fmt.Errorf("pgAdmin deployment is already in progress")
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+		defer cancel()
+		_, err := m.InstallWithLog(ctx, inst, req, func(line string) {
+			m.installs.AppendLog(key, line)
+		})
+		m.installs.Finish(key, err)
+	}()
+	return prog, nil
+}
+
+// GetInstallProgress returns the current background deployment progress for pgAdmin.
+func (m *Manager) GetInstallProgress(inst models.OdooInstance) models.StackInstallProgress {
+	return m.installs.Get(installKeyFor(inst))
+}
+
 func (m *Manager) InstallWithLog(ctx context.Context, inst models.OdooInstance, req InstallRequest, onLog func(string)) (PGAdminStatus, error) {
 	email := strings.TrimSpace(req.Email)
 	if email == "" {
@@ -564,6 +597,7 @@ func (m *Manager) Uninstall(ctx context.Context, inst models.OdooInstance, remov
 		return PGAdminStatus{}, err
 	}
 	_ = m.proxy.SyncAll(ctx)
+	m.installs.Clear(installKeyFor(inst))
 	updated, _ := m.store.FindInstance(inst.ID)
 	return m.Status(ctx, updated), nil
 }

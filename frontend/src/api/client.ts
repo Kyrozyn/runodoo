@@ -20,6 +20,7 @@ import type {
   PostgresSetting,
   MonitoringConfig,
   MonitoringStatus,
+  StackInstallProgress,
   SystemInfo,
 } from '../types'
 
@@ -481,6 +482,24 @@ export const api = {
     },
     onChunk: (text: string) => void
   ) => streamExecRequest(`/api/instances/${instanceId}/monitoring/install/stream`, payload, onChunk),
+  monitoringInstallAsync: (
+    instanceId: string,
+    payload: {
+      exposePort: boolean
+      httpPort: number
+      useRootSubdomain: boolean
+      domains: { domain: string; hasSsl: boolean; forceHttps: boolean }[]
+      grafanaUser: string
+      grafanaPassword: string
+      allowAnonymous: boolean
+    }
+  ) =>
+    request<StackInstallProgress>(`/api/instances/${instanceId}/monitoring/install/async`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  monitoringInstallStatus: (instanceId: string) =>
+    request<StackInstallProgress>(`/api/instances/${instanceId}/monitoring/install-status`),
   monitoringUpdateConfig: (instanceId: string, payload: Partial<MonitoringConfig>) =>
     request<MonitoringStatus>(`/api/instances/${instanceId}/monitoring/config`, {
       method: 'PUT',
@@ -530,6 +549,23 @@ export const api = {
     },
     onChunk: (text: string) => void
   ) => streamExecRequest(`/api/instances/${instanceId}/pgadmin/install/stream`, payload, onChunk),
+  pgadminInstallAsync: (
+    instanceId: string,
+    payload: {
+      exposePort: boolean
+      httpPort: number
+      useRootSubdomain: boolean
+      domains: { domain: string; hasSsl: boolean; forceHttps: boolean }[]
+      email: string
+      password: string
+    }
+  ) =>
+    request<StackInstallProgress>(`/api/instances/${instanceId}/pgadmin/install`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  pgadminInstallStatus: (instanceId: string) =>
+    request<StackInstallProgress>(`/api/instances/${instanceId}/pgadmin/install-status`),
   pgadminUpdateConfig: (instanceId: string, payload: Partial<PGAdminConfig>) =>
     request<PGAdminStatus>(`/api/instances/${instanceId}/pgadmin/config`, {
       method: 'PUT',

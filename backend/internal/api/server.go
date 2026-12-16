@@ -178,7 +178,9 @@ func (s *Server) Routes() http.Handler {
 	// Monitoring (Per-instance Prometheus & Grafana)
 	protected.HandleFunc("GET /api/instances/{id}/monitoring/status", s.handleMonitoringStatus)
 	protected.HandleFunc("POST /api/instances/{id}/monitoring/install", s.handleMonitoringInstall)
+	protected.HandleFunc("POST /api/instances/{id}/monitoring/install/async", s.handleMonitoringInstallAsync)
 	protected.HandleFunc("POST /api/instances/{id}/monitoring/install/stream", s.handleMonitoringInstallStream)
+	protected.HandleFunc("GET /api/instances/{id}/monitoring/install-status", s.handleMonitoringInstallStatus)
 	protected.HandleFunc("PUT /api/instances/{id}/monitoring/config", s.handleMonitoringUpdateConfig)
 	protected.HandleFunc("POST /api/instances/{id}/monitoring/account", s.handleMonitoringAccount)
 	protected.HandleFunc("POST /api/instances/{id}/monitoring/ssl", s.handleMonitoringSSL)
@@ -188,7 +190,9 @@ func (s *Server) Routes() http.Handler {
 
 	// Database Manager (Per-instance pgAdmin 4)
 	protected.HandleFunc("GET /api/instances/{id}/pgadmin/status", s.handlePGAdminStatus)
+	protected.HandleFunc("POST /api/instances/{id}/pgadmin/install", s.handlePGAdminInstallAsync)
 	protected.HandleFunc("POST /api/instances/{id}/pgadmin/install/stream", s.handlePGAdminInstallStream)
+	protected.HandleFunc("GET /api/instances/{id}/pgadmin/install-status", s.handlePGAdminInstallStatus)
 	protected.HandleFunc("PUT /api/instances/{id}/pgadmin/config", s.handlePGAdminUpdateConfig)
 	protected.HandleFunc("POST /api/instances/{id}/pgadmin/account", s.handlePGAdminAccount)
 	protected.HandleFunc("POST /api/instances/{id}/pgadmin/ssl", s.handlePGAdminSSL)
@@ -1988,6 +1992,34 @@ func (s *Server) handleMonitoringInstallStream(w http.ResponseWriter, r *http.Re
 	_, _ = fmt.Fprintf(fw, "\n__RUNODOO_EXIT__:0\n")
 }
 
+func (s *Server) handleMonitoringInstallAsync(w http.ResponseWriter, r *http.Request) {
+	inst, ok := s.store.FindInstance(r.PathValue("id"))
+	if !ok {
+		writeErr(w, http.StatusNotFound, "instance not found")
+		return
+	}
+	var req monitoring.InstallRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	prog, err := s.monitoring.StartInstall(inst, req)
+	if err != nil {
+		writeErr(w, http.StatusConflict, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusAccepted, prog)
+}
+
+func (s *Server) handleMonitoringInstallStatus(w http.ResponseWriter, r *http.Request) {
+	inst, ok := s.store.FindInstance(r.PathValue("id"))
+	if !ok {
+		writeErr(w, http.StatusNotFound, "instance not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, s.monitoring.GetInstallProgress(inst))
+}
+
 func (s *Server) handleMonitoringUpdateConfig(w http.ResponseWriter, r *http.Request) {
 	inst, ok := s.store.FindInstance(r.PathValue("id"))
 	if !ok {
@@ -2109,6 +2141,34 @@ func (s *Server) handlePGAdminStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, s.pgadmin.Status(r.Context(), inst))
+}
+
+func (s *Server) handlePGAdminInstallAsync(w http.ResponseWriter, r *http.Request) {
+	inst, ok := s.store.FindInstance(r.PathValue("id"))
+	if !ok {
+		writeErr(w, http.StatusNotFound, "instance not found")
+		return
+	}
+	var req pgadmin.InstallRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	prog, err := s.pgadmin.StartInstall(inst, req)
+	if err != nil {
+		writeErr(w, http.StatusConflict, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusAccepted, prog)
+}
+
+func (s *Server) handlePGAdminInstallStatus(w http.ResponseWriter, r *http.Request) {
+	inst, ok := s.store.FindInstance(r.PathValue("id"))
+	if !ok {
+		writeErr(w, http.StatusNotFound, "instance not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, s.pgadmin.GetInstallProgress(inst))
 }
 
 func (s *Server) handlePGAdminInstallStream(w http.ResponseWriter, r *http.Request) {

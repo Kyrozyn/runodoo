@@ -239,6 +239,15 @@ export interface BackupJob {
   finishedAt?: string
 }
 
+export interface StackInstallProgress {
+  key: string
+  status: 'idle' | 'deploying' | 'done' | 'failed'
+  logs: string
+  error?: string
+  startedAt?: string
+  finishedAt?: string
+}
+
 export interface PanelSettings {
   rootDomain: string
   panelSubdomain: string
@@ -308,6 +317,15 @@ export interface DeployProgress {
   step: string
   percent: number
   logs: string[]
+  error?: string
+  startedAt?: string
+  finishedAt?: string
+}
+
+export interface StackInstallProgress {
+  key: string
+  status: 'idle' | 'deploying' | 'done' | 'failed'
+  logs: string
   error?: string
   startedAt?: string
   finishedAt?: string

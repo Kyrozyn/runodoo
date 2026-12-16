@@ -29,16 +29,17 @@ const (
 )
 
 type Manager struct {
-	cfg     *config.Config
-	store   *store.Store
-	docker  *docker.Client
-	db      *database.Manager
-	proxy   *proxy.Manager
-	shipper *logShipper
+	cfg      *config.Config
+	store    *store.Store
+	docker   *docker.Client
+	db       *database.Manager
+	proxy    *proxy.Manager
+	shipper  *logShipper
+	installs *models.InstallTracker
 }
 
 func NewManager(cfg *config.Config, st *store.Store, dc *docker.Client, db *database.Manager, px *proxy.Manager) *Manager {
-	m := &Manager{cfg: cfg, store: st, docker: dc, db: db, proxy: px}
+	m := &Manager{cfg: cfg, store: st, docker: dc, db: db, proxy: px, installs: models.NewInstallTracker()}
 	m.shipper = newLogShipper(m)
 	return m
 }
@@ -246,6 +247,29 @@ func (m *Manager) updateInstanceMonitoring(instID string, fn func(*models.Monito
 	return updated, err
 }
 
+// StartInstall runs monitoring stack deployment in the background so progress and logs
+// survive page/tab navigation.
+func (m *Manager) StartInstall(inst models.OdooInstance, req InstallRequest) (models.StackInstallProgress, error) {
+	prog, started := m.installs.Start(inst.ID, fmt.Sprintf("$ runodoo monitoring install --instance %s\n", inst.Name))
+	if !started {
+		return prog, fmt.Errorf("monitoring stack deployment is already in progress")
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+		defer cancel()
+		_, err := m.InstallWithLog(ctx, inst, req, func(line string) {
+			m.installs.AppendLog(inst.ID, line)
+		})
+		m.installs.Finish(inst.ID, err)
+	}()
+	return prog, nil
+}
+
+// GetInstallProgress returns the current background deployment progress for monitoring.
+func (m *Manager) GetInstallProgress(inst models.OdooInstance) models.StackInstallProgress {
+	return m.installs.Get(inst.ID)
+}
+
 func (m *Manager) Install(ctx context.Context, inst models.OdooInstance, req InstallRequest) (*MonitoringStatus, error) {
 	return m.InstallWithLog(ctx, inst, req, nil)
 }
@@ -385,6 +409,7 @@ func (m *Manager) UpdateConfig(ctx context.Context, inst models.OdooInstance, re
 	if m.proxy != nil {
 		_ = m.proxy.SyncAll(ctx)
 	}
+	m.installs.Clear(inst.ID)
 	status := m.Status(ctx, updated)
 	return &status, nil
 }
@@ -536,6 +561,7 @@ func (m *Manager) Uninstall(ctx context.Context, inst models.OdooInstance, remov
 	if m.proxy != nil {
 		_ = m.proxy.SyncAll(ctx)
 	}
+	m.installs.Clear(inst.ID)
 	status := m.Status(ctx, updated)
 	return &status, nil
 }
