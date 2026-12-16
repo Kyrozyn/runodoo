@@ -217,7 +217,7 @@ export interface BackupJob {
   id: string
   type: 'backup' | 'restore' | 'duplicate' | 'neutralize' | 'create'
   source: string
-  status: 'queued' | 'running' | 'completed' | 'failed'
+  status: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled'
   instanceId: string
   instanceName: string
   dbName: string

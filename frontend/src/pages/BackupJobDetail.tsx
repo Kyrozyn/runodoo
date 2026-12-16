@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { AlertCircle, ArrowLeft, CheckCircle2, Clock, Database, FileText, Gauge, Loader2, Timer } from 'lucide-react'
+import { AlertCircle, ArrowLeft, Ban, CheckCircle2, Clock, Database, FileText, Gauge, Loader2, Timer } from 'lucide-react'
 import { api } from '../api/client'
 import type { BackupJob } from '../types'
 import { formatBytes } from '../components/UI'
@@ -39,6 +39,7 @@ export function BackupJobDetail({
 }) {
   const [job, setJob] = useState<BackupJob | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [cancelling, setCancelling] = useState(false)
   const [, setTick] = useState(0)
   const logEndRef = useRef<HTMLDivElement | null>(null)
 
@@ -115,6 +116,33 @@ export function BackupJobDetail({
                 <AlertCircle className="h-3.5 w-3.5" /> Failed
               </span>
             )}
+            {job.status === 'cancelled' && (
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-300 bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-700">
+                <Ban className="h-3.5 w-3.5" /> Cancelled
+              </span>
+            )}
+            {(job.status === 'queued' || job.status === 'running') && (
+              <button
+                type="button"
+                disabled={cancelling}
+                onClick={async () => {
+                  if (!confirm('Batalkan paksa proses ini? Proses restore/backup yang sedang berjalan akan dihentikan.')) return
+                  setCancelling(true)
+                  try {
+                    const updated = await api.cancelBackupJob(job.id)
+                    setJob(updated)
+                  } catch (err) {
+                    setError(err instanceof Error ? err.message : 'Failed cancelling job')
+                  } finally {
+                    setCancelling(false)
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-rose-300 bg-rose-50 px-3 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-60 cursor-pointer"
+              >
+                {cancelling ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Ban className="h-3.5 w-3.5" />}
+                {cancelling ? 'Cancelling...' : 'Batalkan Paksa'}
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -157,7 +185,9 @@ export function BackupJobDetail({
                 className={`h-full transition-all duration-500 ${
                   job.status === 'failed'
                     ? 'bg-rose-500'
-                    : job.status === 'completed'
+                    : job.status === 'cancelled'
+                      ? 'bg-slate-400'
+                      : job.status === 'completed'
                       ? 'bg-emerald-500'
                       : 'bg-[#714B67]'
                 }`}

@@ -376,6 +376,8 @@ export const api = {
     request<BackupJob>('/api/backups', { method: 'POST', body: JSON.stringify({ instanceId, dbName }) }),
   listBackupJobs: () => request<BackupJob[]>('/api/backup-jobs'),
   getBackupJob: (id: string) => request<BackupJob>(`/api/backup-jobs/${encodeURIComponent(id)}`),
+  cancelBackupJob: (id: string) =>
+    request<BackupJob>(`/api/backup-jobs/${encodeURIComponent(id)}/cancel`, { method: 'POST' }),
   clearBackupJobs: () => request<{ ok: boolean }>('/api/backup-jobs', { method: 'DELETE' }),
   downloadBackupUrl: (id: string) => `/api/backups/${id}/download?token=${encodeURIComponent(getToken() || '')}`,
   restoreBackup: (id: string, instanceId: string, targetDbName: string, neutralize = false) =>

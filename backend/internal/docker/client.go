@@ -800,6 +800,16 @@ func (c *Client) ExecWithStdin(ctx context.Context, idOrName string, cmd []strin
 	}
 	defer conn.Close()
 
+	doneWatch := make(chan struct{})
+	defer close(doneWatch)
+	go func() {
+		select {
+		case <-ctx.Done():
+			_ = conn.Close()
+		case <-doneWatch:
+		}
+	}()
+
 	if deadline, ok := ctx.Deadline(); ok {
 		_ = conn.SetDeadline(deadline)
 	}

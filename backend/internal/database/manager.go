@@ -519,6 +519,18 @@ func (m *Manager) DropDatabase(ctx context.Context, inst models.OdooInstance, db
 	return nil
 }
 
+// TerminateDatabaseConnections terminates active PostgreSQL backend connections on dbName.
+func (m *Manager) TerminateDatabaseConnections(ctx context.Context, inst models.OdooInstance, dbName string) {
+	if !validDBName.MatchString(dbName) {
+		return
+	}
+	pgUser, pgPass := m.adminCredsForInstance(inst)
+	termSQL := fmt.Sprintf(`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '%s' AND pid <> pg_backend_pid();`, escapeSQL(dbName))
+	_, _, _ = m.docker.Exec(ctx, inst.DBContainerName, []string{
+		"psql", "-U", pgUser, "-d", "postgres", "-c", termSQL,
+	}, []string{"PGPASSWORD=" + pgPass})
+}
+
 // AdminCredsForInstance returns the Postgres superuser/admin credentials for executing DDL/pg_dump.
 func (m *Manager) AdminCredsForInstance(inst models.OdooInstance) (string, string) {
 	return m.adminCredsForInstance(inst)

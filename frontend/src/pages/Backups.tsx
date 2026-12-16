@@ -241,7 +241,7 @@ export function Backups({
           <div className="font-semibold text-sm text-slate-900">
             Backup &amp; Restore Jobs ({jobs.length})
           </div>
-          {jobs.some((j) => j.status === 'completed' || j.status === 'failed') && (
+          {jobs.some((j) => j.status === 'completed' || j.status === 'failed' || j.status === 'cancelled') && (
             <button
               onClick={async () => {
                 await api.clearBackupJobs()
@@ -305,6 +305,29 @@ export function Backups({
                   <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 border border-rose-200 px-2.5 py-0.5 text-xs font-medium text-rose-700">
                     <XCircle className="h-3 w-3" /> Failed
                   </span>
+                )}
+                {j.status === 'cancelled' && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 border border-slate-300 px-2.5 py-0.5 text-xs font-medium text-slate-700">
+                    <XCircle className="h-3 w-3" /> Cancelled
+                  </span>
+                )}
+                {(j.status === 'queued' || j.status === 'running') && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      if (!confirm(`Batalkan paksa job "${j.dbName}"?`)) return
+                      try {
+                        await api.cancelBackupJob(j.id)
+                        notify(`Job "${j.dbName}" dibatalkan`)
+                        load()
+                      } catch (err) {
+                        notify(err instanceof Error ? err.message : 'Gagal membatalkan job', 'error')
+                      }
+                    }}
+                    className="rounded border border-rose-300 bg-rose-50 px-2 py-0.5 text-xs font-medium text-rose-700 hover:bg-rose-100 cursor-pointer"
+                  >
+                    Batalkan
+                  </button>
                 )}
                 {onOpenJob && (
                   <button

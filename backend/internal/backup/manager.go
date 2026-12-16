@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -31,23 +32,25 @@ type Manager struct {
 	docker *docker.Client
 	db     *database.Manager
 
-	mu          sync.Mutex
-	cron        *cron.Cron
-	jobCh       chan string
-	stopCh      chan struct{}
-	extHandlers map[string]func(ctx context.Context, setStep func(string), addLog func(string)) error
+	mu            sync.Mutex
+	cron          *cron.Cron
+	jobCh         chan string
+	stopCh        chan struct{}
+	extHandlers   map[string]func(ctx context.Context, setStep func(string), addLog func(string)) error
+	activeCancels map[string]context.CancelFunc
 }
 
 func NewManager(cfg *config.Config, st *store.Store, dc *docker.Client, dbm *database.Manager) *Manager {
 	return &Manager{
-		cfg:         cfg,
-		store:       st,
-		docker:      dc,
-		db:          dbm,
-		cron:        cron.New(),
-		jobCh:       make(chan string, 128),
-		stopCh:      make(chan struct{}),
-		extHandlers: make(map[string]func(ctx context.Context, setStep func(string), addLog func(string)) error),
+		cfg:           cfg,
+		store:         st,
+		docker:        dc,
+		db:            dbm,
+		cron:          cron.New(),
+		jobCh:         make(chan string, 128),
+		stopCh:        make(chan struct{}),
+		extHandlers:   make(map[string]func(ctx context.Context, setStep func(string), addLog func(string)) error),
+		activeCancels: make(map[string]context.CancelFunc),
 	}
 }
 
@@ -366,7 +369,7 @@ func (m *Manager) executeJob(jobID string) {
 			break
 		}
 	}
-	if job == nil {
+	if job == nil || job.Status == models.BackupJobCancelled {
 		return
 	}
 
@@ -395,10 +398,21 @@ func (m *Manager) executeJob(jobID string) {
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 7*24*time.Hour)
-	defer cancel()
+	m.mu.Lock()
+	m.activeCancels[jobID] = cancel
+	m.mu.Unlock()
+	defer func() {
+		m.mu.Lock()
+		delete(m.activeCancels, jobID)
+		m.mu.Unlock()
+		cancel()
+	}()
 
 	setStep := func(step string) {
 		_ = m.updateJob(jobID, func(j *models.BackupJob) {
+			if j.Status == models.BackupJobCancelled {
+				return
+			}
 			j.Step = step
 		})
 	}
@@ -407,17 +421,12 @@ func (m *Manager) executeJob(jobID string) {
 	case models.BackupJobCreate:
 		setStep("Dumping PostgreSQL database...")
 		rec, err := m.createBackupWithStep(ctx, inst, job.DBName, job.Source, setStep)
-		finished := time.Now()
 		if err != nil {
-			_ = m.updateJob(jobID, func(j *models.BackupJob) {
-				j.Status = models.BackupJobFailed
-				j.Error = err.Error()
-				j.Step = "Failed"
-				j.FinishedAt = &finished
-			})
+			m.finishJobError(jobID, ctx, err)
 			m.finishScheduleStatus(job.ScheduleID, "error: "+err.Error())
 			return
 		}
+		finished := time.Now()
 		_ = m.updateJob(jobID, func(j *models.BackupJob) {
 			j.Status = models.BackupJobCompleted
 			j.BackupID = rec.ID
@@ -434,6 +443,9 @@ func (m *Manager) executeJob(jobID string) {
 		setStep("Preparing restore...")
 		onProgress := func(p restoreProgress) {
 			_ = m.updateJob(jobID, func(j *models.BackupJob) {
+				if j.Status == models.BackupJobCancelled {
+					return
+				}
 				if p.Step != "" {
 					j.Step = p.Step
 				}
@@ -448,17 +460,16 @@ func (m *Manager) executeJob(jobID string) {
 			})
 		}
 		err := m.restoreBackupWithProgress(ctx, inst, job.ZipPath, job.DBName, job.Neutralize, onProgress)
-		finished := time.Now()
 		if err != nil {
-			_ = m.updateJob(jobID, func(j *models.BackupJob) {
-				j.Status = models.BackupJobFailed
-				j.Error = err.Error()
-				j.Step = "Failed"
-				j.Logs = append(j.Logs, "ERROR: "+err.Error())
-				j.FinishedAt = &finished
-			})
+			if errors.Is(ctx.Err(), context.Canceled) && job.DBName != "" {
+				termCtx, termCancel := context.WithTimeout(context.Background(), 5*time.Second)
+				m.db.TerminateDatabaseConnections(termCtx, inst, job.DBName)
+				termCancel()
+			}
+			m.finishJobError(jobID, ctx, err)
 			return
 		}
+		finished := time.Now()
 		_ = m.updateJob(jobID, func(j *models.BackupJob) {
 			j.Status = models.BackupJobCompleted
 			j.Step = "Completed"
@@ -543,17 +554,11 @@ func (m *Manager) executeJob(jobID string) {
 		} else {
 			err = fn(ctx, setStep, addLog)
 		}
-		finished := time.Now()
 		if err != nil {
-			_ = m.updateJob(jobID, func(j *models.BackupJob) {
-				j.Status = models.BackupJobFailed
-				j.Error = err.Error()
-				j.Step = "Failed"
-				j.Logs = append(j.Logs, "ERROR: "+err.Error())
-				j.FinishedAt = &finished
-			})
+			m.finishJobError(jobID, ctx, err)
 			return
 		}
+		finished := time.Now()
 		_ = m.updateJob(jobID, func(j *models.BackupJob) {
 			j.Status = models.BackupJobCompleted
 			j.Step = "Completed"
@@ -562,6 +567,88 @@ func (m *Manager) executeJob(jobID string) {
 			j.FinishedAt = &finished
 		})
 	}
+}
+
+func (m *Manager) finishJobError(jobID string, ctx context.Context, err error) {
+	finished := time.Now()
+	isCancelled := errors.Is(ctx.Err(), context.Canceled) || errors.Is(err, context.Canceled)
+	_ = m.updateJob(jobID, func(j *models.BackupJob) {
+		if isCancelled || j.Status == models.BackupJobCancelled {
+			j.Status = models.BackupJobCancelled
+			j.Step = "Cancelled"
+			j.Error = "cancelled by user"
+			j.Logs = append(j.Logs, "CANCELLED: stopped by user")
+			j.FinishedAt = &finished
+			return
+		}
+		j.Status = models.BackupJobFailed
+		j.Error = err.Error()
+		j.Step = "Failed"
+		j.Logs = append(j.Logs, "ERROR: "+err.Error())
+		j.FinishedAt = &finished
+	})
+}
+
+// CancelJob force-cancels a queued or running backup/restore job.
+func (m *Manager) CancelJob(jobID string) (*models.BackupJob, error) {
+	st := m.store.Get()
+	var found *models.BackupJob
+	for i := range st.BackupJobs {
+		if st.BackupJobs[i].ID == jobID {
+			cp := st.BackupJobs[i]
+			found = &cp
+			break
+		}
+	}
+	if found == nil {
+		return nil, fmt.Errorf("backup job not found")
+	}
+	if found.Status != models.BackupJobQueued && found.Status != models.BackupJobRunning {
+		return nil, fmt.Errorf("job is already %s", found.Status)
+	}
+
+	if found.Status == models.BackupJobQueued {
+		now := time.Now()
+		if found.CleanupZip && found.ZipPath != "" {
+			_ = os.Remove(found.ZipPath)
+		}
+		_ = m.updateJob(jobID, func(j *models.BackupJob) {
+			j.Status = models.BackupJobCancelled
+			j.Step = "Cancelled"
+			j.Error = "cancelled by user"
+			j.Logs = append(j.Logs, "CANCELLED: removed from queue by user")
+			j.FinishedAt = &now
+		})
+	} else {
+		m.mu.Lock()
+		cancelFn := m.activeCancels[jobID]
+		m.mu.Unlock()
+		_ = m.updateJob(jobID, func(j *models.BackupJob) {
+			j.Step = "Cancelling..."
+			j.Logs = append(j.Logs, "Cancelling job...")
+		})
+		if cancelFn != nil {
+			cancelFn()
+		}
+		if found.Type == models.BackupJobRestore && found.DBName != "" {
+			if inst, ok := m.store.FindInstance(found.InstanceID); ok {
+				go func() {
+					termCtx, termCancel := context.WithTimeout(context.Background(), 5*time.Second)
+					defer termCancel()
+					m.db.TerminateDatabaseConnections(termCtx, inst, found.DBName)
+				}()
+			}
+		}
+	}
+
+	st = m.store.Get()
+	for i := range st.BackupJobs {
+		if st.BackupJobs[i].ID == jobID {
+			cp := st.BackupJobs[i]
+			return &cp, nil
+		}
+	}
+	return found, nil
 }
 
 func (m *Manager) finishScheduleStatus(scheduleID, status string) {

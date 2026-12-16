@@ -134,6 +134,9 @@ export function InstanceDetail({
         } else if (updated.status === 'failed') {
           notify(updated.error || (updated.type === 'create' ? 'Database creation failed' : 'Database restore failed'), 'error')
           loadRestoreJobs(instanceId)
+        } else if (updated.status === 'cancelled') {
+          notify('Database job cancelled', 'error')
+          loadRestoreJobs(instanceId)
         } else {
           setRestoreJobs((prev) => prev.map((j) => (j.id === updated.id ? updated : j)))
         }
@@ -1345,9 +1348,11 @@ export function InstanceDetail({
               className={`space-y-2 rounded-lg border px-4 py-3 text-xs ${
                 restoreJob.status === 'failed'
                   ? 'border-rose-200 bg-rose-50 text-rose-800'
-                  : restoreJob.status === 'completed'
-                    ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-                    : 'border-purple-200 bg-purple-50 text-purple-900'
+                  : restoreJob.status === 'cancelled'
+                    ? 'border-slate-300 bg-slate-100 text-slate-700'
+                    : restoreJob.status === 'completed'
+                      ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                      : 'border-purple-200 bg-purple-50 text-purple-900'
               }`}
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1383,7 +1388,26 @@ export function InstanceDetail({
                       View Details
                     </button>
                   )}
-                  {(restoreJob.status === 'completed' || restoreJob.status === 'failed') && (
+                  {(restoreJob.status === 'queued' || restoreJob.status === 'running') && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        if (!confirm(`Batalkan paksa proses "${restoreJob.dbName}"?`)) return
+                        try {
+                          const updated = await api.cancelBackupJob(restoreJob.id)
+                          setRestoreJob(updated)
+                          notify('Proses dibatalkan')
+                          loadRestoreJobs(instanceId)
+                        } catch (err) {
+                          notify(err instanceof Error ? err.message : 'Gagal membatalkan proses', 'error')
+                        }
+                      }}
+                      className="rounded border border-rose-300 bg-rose-50 px-2 py-0.5 font-semibold text-rose-700 hover:bg-rose-100 cursor-pointer"
+                    >
+                      Batalkan Paksa
+                    </button>
+                  )}
+                  {(restoreJob.status === 'completed' || restoreJob.status === 'failed' || restoreJob.status === 'cancelled') && (
                     <button
                       type="button"
                       onClick={() => setRestoreJob(null)}

@@ -187,6 +187,7 @@ const (
 	BackupJobRunning   BackupJobStatus = "running"
 	BackupJobCompleted BackupJobStatus = "completed"
 	BackupJobFailed    BackupJobStatus = "failed"
+	BackupJobCancelled BackupJobStatus = "cancelled"
 )
 
 // BackupJob tracks an asynchronous backup or restore task in the FIFO queue.
