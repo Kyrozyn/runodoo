@@ -49,7 +49,7 @@ export function DatabaseManagerTab({
   const [instPort, setInstPort] = useState('5050')
   const [instRootSub, setInstRootSub] = useState(!!settings?.rootDomain)
   const [instCustomDomain, setInstCustomDomain] = useState('')
-  const [instEmail, setInstEmail] = useState('admin@runodoo.local')
+  const [instEmail, setInstEmail] = useState('admin@runodoo.com')
   const [instPass, setInstPass] = useState('')
   const [installLog, setInstallLog] = useState('')
   const [installProgress, setInstallProgress] = useState<StackInstallProgress | null>(null)
@@ -62,7 +62,7 @@ export function DatabaseManagerTab({
   const [newDomain, setNewDomain] = useState('')
 
   // Account edit state
-  const [accEmail, setAccEmail] = useState('admin@runodoo.local')
+  const [accEmail, setAccEmail] = useState('admin@runodoo.com')
   const [accPass, setAccPass] = useState('')
   const [showPass, setShowPass] = useState(false)
 
@@ -71,7 +71,7 @@ export function DatabaseManagerTab({
     setHttpPort(String(st.config.httpPort || 5050))
     setInstPort(String(st.config.httpPort || 5050))
     setUseRootSub(st.config.useRootSubdomain)
-    setAccEmail(st.config.email || 'admin@runodoo.local')
+    setAccEmail(st.config.email || 'admin@runodoo.com')
     setAccPass(st.config.password || '')
   }
 
@@ -148,7 +148,7 @@ export function DatabaseManagerTab({
         httpPort: parseInt(instPort, 10) || 5050,
         useRootSubdomain: instRootSub && !!settings?.rootDomain,
         domains,
-        email: instEmail.trim() || 'admin@runodoo.local',
+        email: instEmail.trim() || 'admin@runodoo.com',
         password: instPass.trim(),
       })
       setInstallProgress(prog)
@@ -339,7 +339,7 @@ export function DatabaseManagerTab({
                 required
                 value={instEmail}
                 onChange={(e) => setInstEmail(e.target.value)}
-                placeholder="admin@runodoo.local"
+                placeholder="admin@runodoo.com"
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
               />
             </div>

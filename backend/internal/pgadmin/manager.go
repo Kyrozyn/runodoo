@@ -161,7 +161,7 @@ func (m *Manager) Status(ctx context.Context, inst models.OdooInstance) PGAdminS
 		cfg.HTTPPort = m.nextPGAdminPort()
 	}
 	if cfg.Email == "" {
-		cfg.Email = "admin@runodoo.local"
+		cfg.Email = "admin@runodoo.com"
 	}
 
 	cStatus := "not_found"
@@ -313,6 +313,7 @@ func (m *Manager) deployContainer(ctx context.Context, inst models.OdooInstance,
 			"PGPASSFILE=/pgadmin4/pgpass",
 			"PGADMIN_CONFIG_ENHANCED_COOKIE_PROTECTION=False",
 			"PGADMIN_CONFIG_WTF_CSRF_CHECK_DEFAULT=False",
+			"PGADMIN_CONFIG_ALLOW_SPECIAL_EMAIL_DOMAINS=['local']",
 		},
 		Binds: []string{
 			filepath.Join(hostDir, "data") + ":/var/lib/pgadmin",
@@ -380,7 +381,7 @@ func (m *Manager) GetInstallProgress(inst models.OdooInstance) models.StackInsta
 func (m *Manager) InstallWithLog(ctx context.Context, inst models.OdooInstance, req InstallRequest, onLog func(string)) (PGAdminStatus, error) {
 	email := strings.TrimSpace(req.Email)
 	if email == "" {
-		email = "admin@runodoo.local"
+		email = "admin@runodoo.com"
 	}
 	if !isValidPGAdminEmail(email) {
 		return PGAdminStatus{}, fmt.Errorf("valid email address is required for pgAdmin login")
@@ -563,7 +564,7 @@ func (m *Manager) Resync(ctx context.Context, inst models.OdooInstance) (PGAdmin
 		cfg.HTTPPort = m.nextPGAdminPort()
 	}
 	if cfg.Email == "" {
-		cfg.Email = "admin@runodoo.local"
+		cfg.Email = "admin@runodoo.com"
 	}
 	if cfg.Password == "" {
 		cfg.Password = randomPassword()
