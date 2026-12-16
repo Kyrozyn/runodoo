@@ -169,8 +169,9 @@ func (m *Manager) CreateDedicatedPostgres(ctx context.Context, inst models.OdooI
 	dl := inst.Resources.DBLimits
 	docker.ApplyContainerLimits(&spec, dl.CPUCores, dl.MemoryMB, dl.DiskReadIOPS, dl.DiskWriteIOPS, dl.DiskReadMBps, dl.DiskWriteMBps, diskDev)
 
-	// Remove existing container if redeploying (pgdata volume on host is preserved)
-	_ = m.docker.StopContainer(ctx, inst.DBContainerName, 10)
+	// Remove existing container if redeploying (pgdata volume on host is preserved).
+	// Give PostgreSQL up to 60s to flush checkpoints and shut down cleanly.
+	_ = m.docker.StopContainer(ctx, inst.DBContainerName, 60)
 	_ = m.docker.RemoveContainer(ctx, inst.DBContainerName, true)
 
 	_, err := m.docker.CreateContainer(ctx, spec)
@@ -545,17 +546,27 @@ func (m *Manager) adminCredsForInstance(inst models.OdooInstance) (string, strin
 }
 
 func (m *Manager) waitPostgresReady(ctx context.Context, containerName, user string) error {
-	deadline := time.Now().Add(45 * time.Second)
+	deadline := time.Now().Add(5 * time.Minute)
 	for time.Now().Before(deadline) {
 		_, code, err := m.docker.Exec(ctx, containerName, []string{"pg_isready", "-U", user}, nil)
 		if err == nil && code == 0 {
 			return nil
+		}
+		if insp, iErr := m.docker.InspectContainer(ctx, containerName); iErr == nil {
+			if !insp.State.Running && insp.State.Status != "created" {
+				logs, _ := m.docker.ContainerLogs(ctx, containerName, 30)
+				return fmt.Errorf("postgres container %s stopped (status=%s, exit=%d): %s", containerName, insp.State.Status, insp.State.ExitCode, strings.TrimSpace(logs))
+			}
 		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-time.After(1 * time.Second):
 		}
+	}
+	logs, _ := m.docker.ContainerLogs(ctx, containerName, 30)
+	if strings.TrimSpace(logs) != "" {
+		return fmt.Errorf("timed out waiting for postgres container %s to become ready: %s", containerName, strings.TrimSpace(logs))
 	}
 	return fmt.Errorf("timed out waiting for postgres container %s to become ready", containerName)
 }
