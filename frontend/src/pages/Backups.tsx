@@ -1,9 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { Archive, Calendar, CheckCircle2, Clock, Download, Loader2, Plus, RotateCcw, Trash2, Upload, XCircle } from 'lucide-react'
-import { api } from '../api/client'
+import { api, type UploadProgress } from '../api/client'
 import type { BackupJob, BackupRecord, BackupSchedule, DatabaseInfo, OdooInstance } from '../types'
 import { formatBytes, Modal } from '../components/UI'
 import { RestoreIndexOptions, type IndexSkipState } from '../components/RestoreIndexOptions'
+import { formatEta } from './BackupJobDetail'
 
 const CRON_TEMPLATES = [
   { label: 'Every 15 minutes', cron: '*/15 * * * *' },
@@ -48,6 +49,7 @@ export function Backups({
   const [restoreNeutralize, setRestoreNeutralize] = useState(false)
   const [restoreIndexOpts, setRestoreIndexOpts] = useState<IndexSkipState>({ skipIndexes: false, skipUniqueIndexes: false })
   const [uploadFile, setUploadFile] = useState<File | null>(null)
+  const [uploadProgress, setUploadProgress] = useState<UploadProgress | null>(null)
   const [uploadNeutralize, setUploadNeutralize] = useState(false)
   const [uploadIndexOpts, setUploadIndexOpts] = useState<IndexSkipState>({ skipIndexes: false, skipUniqueIndexes: false })
   const [cronExpr, setCronExpr] = useState('0 2 * * *')
@@ -148,8 +150,9 @@ export function Backups({
     e.preventDefault()
     if (!uploadFile) return
     setBusy(true)
+    setUploadProgress({ loaded: 0, total: uploadFile.size, pct: 0, speedBps: 0, etaSeconds: 0 })
     try {
-      await api.uploadRestoreBackup(instId, dbName.trim(), uploadFile, undefined, uploadNeutralize, uploadIndexOpts)
+      await api.uploadRestoreBackup(instId, dbName.trim(), uploadFile, (p) => setUploadProgress(p), uploadNeutralize, uploadIndexOpts)
       notify(`Restore queued for "${dbName.trim()}"! Check Backup Jobs below for progress.`)
       setShowUpload(false)
       setDbName('')
@@ -161,6 +164,7 @@ export function Backups({
       notify(err instanceof Error ? err.message : 'Failed queueing restore', 'error')
     } finally {
       setBusy(false)
+      setUploadProgress(null)
     }
   }
 
@@ -520,6 +524,29 @@ export function Backups({
             </span>
           </label>
           <RestoreIndexOptions value={uploadIndexOpts} disabled={busy} onChange={setUploadIndexOpts} />
+          {uploadProgress && (
+            <div className="space-y-1.5 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs">
+              <div className="flex items-center justify-between font-medium text-slate-700">
+                <span>{uploadProgress.pct >= 100 ? 'Queueing restore job...' : 'Uploading file...'}</span>
+                <span className="font-mono">{uploadProgress.pct.toFixed(1)}%</span>
+              </div>
+              <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200">
+                <div
+                  className="h-full bg-brand transition-all duration-150"
+                  style={{ width: `${uploadProgress.pct}%` }}
+                />
+              </div>
+              <div className="flex items-center justify-between text-[11px] text-slate-500 font-mono">
+                <span>
+                  {formatBytes(uploadProgress.loaded)} / {formatBytes(uploadProgress.total)}
+                </span>
+                <span>
+                  {uploadProgress.speedBps > 0 ? `${formatBytes(uploadProgress.speedBps)}/s` : '—'}
+                  {uploadProgress.etaSeconds > 0 ? ` • ETA ${formatEta(uploadProgress.etaSeconds)}` : ''}
+                </span>
+              </div>
+            </div>
+          )}
           <div className="flex justify-end gap-2">
             <button type="button" onClick={() => { setShowUpload(false); setUploadNeutralize(false); setUploadIndexOpts({ skipIndexes: false, skipUniqueIndexes: false }) }} className="rounded-lg border border-slate-300 px-4 py-2 text-sm cursor-pointer">Cancel</button>
             <button type="submit" disabled={busy} className="rounded-lg bg-[#714B67] px-4 py-2 text-sm font-semibold text-white cursor-pointer">{busy ? 'Restoring...' : 'Restore Now'}</button>

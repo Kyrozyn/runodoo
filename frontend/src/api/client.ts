@@ -64,6 +64,61 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   return data as T
 }
 
+export interface UploadProgress {
+  loaded: number
+  total: number
+  pct: number
+  speedBps: number
+  etaSeconds: number
+}
+
+function uploadFormDataWithProgress<T>(
+  path: string,
+  fd: FormData,
+  onProgress?: (p: UploadProgress) => void
+): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const xhr = new XMLHttpRequest()
+    xhr.open('POST', path)
+    const token = getToken()
+    if (token) {
+      xhr.setRequestHeader('Authorization', `Bearer ${token}`)
+    }
+
+    const startedAt = Date.now()
+    xhr.upload.onprogress = (ev) => {
+      if (!onProgress || !ev.lengthComputable || ev.total <= 0) return
+      const elapsed = (Date.now() - startedAt) / 1000
+      const speedBps = elapsed > 0.1 ? ev.loaded / elapsed : 0
+      const pct = Math.min(100, (ev.loaded * 100) / ev.total)
+      const etaSeconds = speedBps > 0 ? Math.max(0, Math.round((ev.total - ev.loaded) / speedBps)) : 0
+      onProgress({ loaded: ev.loaded, total: ev.total, pct, speedBps, etaSeconds })
+    }
+
+    xhr.onload = () => {
+      if (xhr.status === 401) {
+        clearToken()
+        window.dispatchEvent(new Event('runodoo:unauthorized'))
+        reject(new Error('Unauthorized'))
+        return
+      }
+      let data: Record<string, unknown> = {}
+      try {
+        data = JSON.parse(xhr.responseText || '{}')
+      } catch {
+        data = {}
+      }
+      if (xhr.status >= 200 && xhr.status < 300) {
+        resolve(data as unknown as T)
+      } else {
+        reject(new Error((typeof data.error === 'string' && data.error) || `Request failed (${xhr.status})`))
+      }
+    }
+    xhr.onerror = () => reject(new Error('Network error during upload'))
+    xhr.send(fd)
+  })
+}
+
 async function streamExecRequest(
   path: string,
   body: unknown,
@@ -363,11 +418,11 @@ export const api = {
   listAddons: () => request<AddonRepo[]>('/api/addons'),
   cloneAddon: (payload: { name: string; gitUrl: string; branch?: string; token?: string }) =>
     request<AddonRepo>('/api/addons/git', { method: 'POST', body: JSON.stringify(payload) }),
-  uploadAddonZip: (name: string, file: File) => {
+  uploadAddonZip: (name: string, file: File, onProgress?: (p: UploadProgress) => void) => {
     const fd = new FormData()
     fd.append('name', name)
     fd.append('file', file)
-    return request<AddonRepo>('/api/addons/upload', { method: 'POST', body: fd })
+    return uploadFormDataWithProgress<AddonRepo>('/api/addons/upload', fd, onProgress)
   },
   pullAddon: (id: string) => request<AddonRepo>(`/api/addons/${id}/pull`, { method: 'POST' }),
   rescanAddon: (id: string) => request<AddonRepo>(`/api/addons/${id}/rescan`, { method: 'POST' }),
@@ -404,58 +459,19 @@ export const api = {
     instanceId: string,
     targetDbName: string,
     file: File,
-    onProgress?: (p: { loaded: number; total: number; pct: number; speedBps: number; etaSeconds: number }) => void,
+    onProgress?: (p: UploadProgress) => void,
     neutralize = false,
     options?: { skipIndexes?: boolean; skipUniqueIndexes?: boolean }
-  ) =>
-    new Promise<BackupJob>((resolve, reject) => {
-      const fd = new FormData()
-      fd.append('instanceId', instanceId)
-      fd.append('targetDbName', targetDbName)
-      fd.append('neutralize', neutralize ? 'true' : 'false')
-      fd.append('skipIndexes', options?.skipIndexes ? 'true' : 'false')
-      fd.append('skipUniqueIndexes', options?.skipUniqueIndexes ? 'true' : 'false')
-      fd.append('file', file)
-
-      const xhr = new XMLHttpRequest()
-      xhr.open('POST', '/api/backups/upload-restore')
-      const token = getToken()
-      if (token) {
-        xhr.setRequestHeader('Authorization', `Bearer ${token}`)
-      }
-
-      const startedAt = Date.now()
-      xhr.upload.onprogress = (ev) => {
-        if (!onProgress || !ev.lengthComputable || ev.total <= 0) return
-        const elapsed = (Date.now() - startedAt) / 1000
-        const speedBps = elapsed > 0.1 ? ev.loaded / elapsed : 0
-        const pct = Math.min(100, (ev.loaded * 100) / ev.total)
-        const etaSeconds = speedBps > 0 ? Math.max(0, Math.round((ev.total - ev.loaded) / speedBps)) : 0
-        onProgress({ loaded: ev.loaded, total: ev.total, pct, speedBps, etaSeconds })
-      }
-
-      xhr.onload = () => {
-        if (xhr.status === 401) {
-          clearToken()
-          window.dispatchEvent(new Event('runodoo:unauthorized'))
-          reject(new Error('Unauthorized'))
-          return
-        }
-        let data: Record<string, unknown> = {}
-        try {
-          data = JSON.parse(xhr.responseText || '{}')
-        } catch {
-          data = {}
-        }
-        if (xhr.status >= 200 && xhr.status < 300) {
-          resolve(data as unknown as BackupJob)
-        } else {
-          reject(new Error((typeof data.error === 'string' && data.error) || `Request failed (${xhr.status})`))
-        }
-      }
-      xhr.onerror = () => reject(new Error('Network error during upload'))
-      xhr.send(fd)
-    }),
+  ) => {
+    const fd = new FormData()
+    fd.append('instanceId', instanceId)
+    fd.append('targetDbName', targetDbName)
+    fd.append('neutralize', neutralize ? 'true' : 'false')
+    fd.append('skipIndexes', options?.skipIndexes ? 'true' : 'false')
+    fd.append('skipUniqueIndexes', options?.skipUniqueIndexes ? 'true' : 'false')
+    fd.append('file', file)
+    return uploadFormDataWithProgress<BackupJob>('/api/backups/upload-restore', fd, onProgress)
+  },
   deleteBackup: (id: string) => request<{ ok: boolean }>(`/api/backups/${id}`, { method: 'DELETE' }),
   listSchedules: () => request<BackupSchedule[]>('/api/backup-schedules'),
   createSchedule: (payload: { instanceId: string; dbName: string; cronExpression: string; retentionCount: number }) =>

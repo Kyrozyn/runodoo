@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react'
 import { GitBranch, Loader2, Package, RefreshCw, Trash2, Upload } from 'lucide-react'
-import { api } from '../api/client'
+import { api, type UploadProgress } from '../api/client'
 import type { AddonRepo, OdooInstance } from '../types'
-import { Modal } from '../components/UI'
+import { formatBytes, Modal } from '../components/UI'
+import { formatEta } from './BackupJobDetail'
 
 export function Addons({ notify }: { notify: (msg: string, type?: 'success' | 'error') => void }) {
   const [repos, setRepos] = useState<AddonRepo[]>([])
@@ -22,6 +23,7 @@ export function Addons({ notify }: { notify: (msg: string, type?: 'success' | 'e
   // Zip form
   const [zipName, setZipName] = useState('')
   const [zipFile, setZipFile] = useState<File | null>(null)
+  const [uploadProgress, setUploadProgress] = useState<UploadProgress | null>(null)
 
   const load = async () => {
     setLoading(true)
@@ -71,8 +73,9 @@ export function Addons({ notify }: { notify: (msg: string, type?: 'success' | 'e
     e.preventDefault()
     if (!zipFile) return
     setBusy(true)
+    setUploadProgress({ loaded: 0, total: zipFile.size, pct: 0, speedBps: 0, etaSeconds: 0 })
     try {
-      const repo = await api.uploadAddonZip(zipName, zipFile)
+      const repo = await api.uploadAddonZip(zipName, zipFile, (p) => setUploadProgress(p))
       notify(`Uploaded "${repo.name}" (${repo.modules.length} modules detected)!`)
       setShowZip(false)
       setZipName('')
@@ -82,6 +85,7 @@ export function Addons({ notify }: { notify: (msg: string, type?: 'success' | 'e
       notify(err instanceof Error ? err.message : 'Upload failed', 'error')
     } finally {
       setBusy(false)
+      setUploadProgress(null)
     }
   }
 
@@ -270,16 +274,17 @@ export function Addons({ notify }: { notify: (msg: string, type?: 'success' | 'e
         </form>
       </Modal>
 
-      <Modal open={showZip} onClose={() => setShowZip(false)} title="Upload Addons ZIP Bundle">
+      <Modal open={showZip} onClose={() => { if (!busy) setShowZip(false) }} title="Upload Addons ZIP Bundle">
         <form onSubmit={handleUpload} className="space-y-4">
           <div>
             <label className="mb-1 block text-xs font-medium text-slate-700">Bundle Name</label>
             <input
               type="text"
+              disabled={busy}
               value={zipName}
               onChange={(e) => setZipName(e.target.value)}
               placeholder="Optional (defaults to zip filename)"
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:opacity-60"
             />
           </div>
           <div>
@@ -288,16 +293,49 @@ export function Addons({ notify }: { notify: (msg: string, type?: 'success' | 'e
               type="file"
               accept=".zip"
               required
+              disabled={busy}
               onChange={(e) => setZipFile(e.target.files?.[0] || null)}
-              className="w-full rounded-lg border border-slate-300 p-2 text-sm"
+              className="w-full rounded-lg border border-slate-300 p-2 text-sm disabled:opacity-60"
             />
           </div>
+          {uploadProgress && (
+            <div className="space-y-1.5 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs">
+              <div className="flex items-center justify-between font-medium text-slate-700">
+                <span className="inline-flex items-center gap-1.5">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-brand" />
+                  {uploadProgress.pct >= 100
+                    ? 'Extracting ZIP & scanning Odoo modules (__manifest__.py)...'
+                    : 'Uploading ZIP bundle...'}
+                </span>
+                <span className="font-mono">{uploadProgress.pct.toFixed(1)}%</span>
+              </div>
+              <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200">
+                <div
+                  className="h-full bg-brand transition-all duration-150"
+                  style={{ width: `${uploadProgress.pct}%` }}
+                />
+              </div>
+              <div className="flex items-center justify-between text-[11px] text-slate-500 font-mono">
+                <span>
+                  {formatBytes(uploadProgress.loaded)} / {formatBytes(uploadProgress.total)}
+                </span>
+                <span>
+                  {uploadProgress.pct >= 100
+                    ? 'Processing on server...'
+                    : `${uploadProgress.speedBps > 0 ? `${formatBytes(uploadProgress.speedBps)}/s` : '—'}${
+                        uploadProgress.etaSeconds > 0 ? ` • ETA ${formatEta(uploadProgress.etaSeconds)}` : ''
+                      }`}
+                </span>
+              </div>
+            </div>
+          )}
           <div className="flex justify-end gap-2">
-            <button type="button" onClick={() => setShowZip(false)} className="rounded-lg border border-slate-300 px-4 py-2 text-sm cursor-pointer">
+            <button type="button" disabled={busy} onClick={() => setShowZip(false)} className="rounded-lg border border-slate-300 px-4 py-2 text-sm cursor-pointer disabled:opacity-60">
               Cancel
             </button>
-            <button type="submit" disabled={busy} className="rounded-lg bg-[#714B67] px-4 py-2 text-sm font-semibold text-white cursor-pointer">
-              {busy ? 'Uploading...' : 'Upload & Scan'}
+            <button type="submit" disabled={busy} className="inline-flex items-center gap-1.5 rounded-lg bg-[#714B67] px-4 py-2 text-sm font-semibold text-white cursor-pointer disabled:opacity-60">
+              {busy && <Loader2 className="h-4 w-4 animate-spin" />}
+              {busy ? (uploadProgress && uploadProgress.pct >= 100 ? 'Extracting & Scanning...' : 'Uploading...') : 'Upload & Scan'}
             </button>
           </div>
         </form>
