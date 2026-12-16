@@ -209,8 +209,11 @@ export const api = {
   getInstance: (id: string) => request<OdooInstance>(`/api/instances/${id}`),
   createInstance: (payload: Record<string, unknown>) =>
     request<OdooInstance>('/api/instances', { method: 'POST', body: JSON.stringify(payload) }),
-  redeployInstance: (id: string) =>
-    request<OdooInstance>(`/api/instances/${id}/redeploy`, { method: 'POST' }),
+  redeployInstance: (id: string, redeployDb = false) =>
+    request<OdooInstance>(`/api/instances/${id}/redeploy`, {
+      method: 'POST',
+      body: JSON.stringify({ redeployDb }),
+    }),
   updateInstance: (id: string, payload: Record<string, unknown>) =>
     request<OdooInstance>(`/api/instances/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
   deleteInstance: (id: string, deleteData: boolean) =>

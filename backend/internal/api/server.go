@@ -742,7 +742,13 @@ func (s *Server) handleCreateInstance(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleRedeployInstance(w http.ResponseWriter, r *http.Request) {
-	inst, err := s.odoo.RedeployInstance(r.PathValue("id"))
+	var body struct {
+		RedeployDB bool `json:"redeployDb"`
+	}
+	if r.Body != nil {
+		_ = json.NewDecoder(r.Body).Decode(&body)
+	}
+	inst, err := s.odoo.RedeployInstance(r.PathValue("id"), body.RedeployDB)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return

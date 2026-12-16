@@ -209,13 +209,14 @@ func (m *Manager) CreateInstance(ctx context.Context, req CreateInstanceRequest)
 	}
 
 	m.tracker.Start(inst.ID, fmt.Sprintf("Starting deployment for %s (Odoo %s Community)...", inst.Name, inst.Version))
-	go m.runInitialDeploy(inst)
+	go m.runInitialDeploy(inst, true)
 
 	return &inst, nil
 }
 
-// RedeployInstance re-runs the full initial deployment pipeline for an existing instance (e.g. after a failed deploy).
-func (m *Manager) RedeployInstance(idOrName string) (*models.OdooInstance, error) {
+// RedeployInstance re-runs the deployment pipeline for an existing instance.
+// When redeployDB is false, existing PostgreSQL containers/roles are kept untouched.
+func (m *Manager) RedeployInstance(idOrName string, redeployDB bool) (*models.OdooInstance, error) {
 	inst, ok := m.store.FindInstance(idOrName)
 	if !ok {
 		return nil, fmt.Errorf("instance not found")
@@ -224,11 +225,11 @@ func (m *Manager) RedeployInstance(idOrName string) (*models.OdooInstance, error
 		return nil, fmt.Errorf("deployment is already in progress")
 	}
 	m.tracker.Start(inst.ID, fmt.Sprintf("Re-deploying %s (Odoo %s Community)...", inst.Name, inst.Version))
-	go m.runInitialDeploy(inst)
+	go m.runInitialDeploy(inst, redeployDB)
 	return &inst, nil
 }
 
-func (m *Manager) runInitialDeploy(inst models.OdooInstance) {
+func (m *Manager) runInitialDeploy(inst models.OdooInstance, redeployDB bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 	defer cancel()
 
@@ -240,7 +241,10 @@ func (m *Manager) runInitialDeploy(inst models.OdooInstance) {
 	}
 
 	// 2. Provision PostgreSQL (shared role, dedicated container, or none)
-	if inst.DBMode == models.DBModeNone {
+	if !redeployDB {
+		m.tracker.Step(inst.ID, "Skipping PostgreSQL redeploy (keeping existing database)...", 25)
+		m.tracker.Log(inst.ID, "PostgreSQL container/role preserved; only Odoo container will be redeployed.")
+	} else if inst.DBMode == models.DBModeNone {
 		m.tracker.Step(inst.ID, "Skipping PostgreSQL setup (configure later in Databases tab)...", 25)
 		m.tracker.Log(inst.ID, "No PostgreSQL configured yet; Odoo will wait for DB setup in Databases tab.")
 	} else if inst.DBMode == models.DBModeShared {
@@ -259,7 +263,7 @@ func (m *Manager) runInitialDeploy(inst models.OdooInstance) {
 		m.tracker.Log(inst.ID, fmt.Sprintf("Dedicated PostgreSQL ready (%s)", inst.DBContainerName))
 	}
 
-	if inst.DBMode != models.DBModeNone && inst.DefaultDBName != "" {
+	if redeployDB && inst.DBMode != models.DBModeNone && inst.DefaultDBName != "" {
 		m.tracker.Log(inst.ID, fmt.Sprintf("Creating initial database '%s'...", inst.DefaultDBName))
 		if err := m.db.CreateDatabase(ctx, inst, inst.DefaultDBName); err != nil {
 			m.tracker.Log(inst.ID, fmt.Sprintf("Warning creating initial DB: %v", err))

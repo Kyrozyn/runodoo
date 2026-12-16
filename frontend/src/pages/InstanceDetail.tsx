@@ -85,6 +85,7 @@ export function InstanceDetail({
   const [deploy, setDeploy] = useState<DeployProgress | null>(null)
   const [hideDeployCard, setHideDeployCard] = useState(false)
   const [showRedeployConfirm, setShowRedeployConfirm] = useState(false)
+  const [redeployDb, setRedeployDb] = useState(false)
   const [showCleanModal, setShowCleanModal] = useState(false)
   const [cleanMode, setCleanMode] = useState<CleanMissingMode>('custom')
   const [cleanResult, setCleanResult] = useState<{
@@ -759,7 +760,10 @@ export function InstanceDetail({
           {deploy?.status !== 'deploying' && (
             <button
               disabled={busy}
-              onClick={() => setShowRedeployConfirm(true)}
+              onClick={() => {
+                setRedeployDb(false)
+                setShowRedeployConfirm(true)
+              }}
               className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-semibold disabled:opacity-60 cursor-pointer ${
                 inst.status === 'not_found' || deploy?.status === 'failed'
                   ? 'bg-[#714B67] text-white hover:bg-[#5c3c54]'
@@ -837,28 +841,13 @@ export function InstanceDetail({
                 {deploy.status === 'failed' && (
                   <button
                     disabled={busy}
-                    onClick={async () => {
-                      setBusyAction('redeploy')
-                      try {
-                        await api.redeployInstance(inst.id)
-                        setHideDeployCard(false)
-                        setDeploy({
-                          instanceId: inst.id,
-                          status: 'deploying',
-                          step: `Re-deploying ${inst.name}...`,
-                          percent: 5,
-                          logs: [],
-                        })
-                        notify(`Re-deploying ${inst.name}...`)
-                      } catch (err) {
-                        notify(err instanceof Error ? err.message : 'Redeploy failed', 'error')
-                      } finally {
-                        setBusyAction(null)
-                      }
+                    onClick={() => {
+                      setRedeployDb(false)
+                      setShowRedeployConfirm(true)
                     }}
                     className="inline-flex items-center gap-1.5 rounded-lg bg-[#714B67] px-3 py-1 text-xs font-semibold text-white hover:bg-[#5c3c54] disabled:opacity-60 cursor-pointer"
                   >
-                    {busyAction === 'redeploy' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
+                    <RefreshCw className="h-3.5 w-3.5" />
                     Redeploy Ulang
                   </button>
                 )}
@@ -2763,6 +2752,26 @@ export function InstanceDetail({
               Database &amp; data filestore tetap aman.
             </p>
           </div>
+          {inst.dbMode === 'dedicated' ? (
+            <label className="flex items-start gap-2.5 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700 cursor-pointer">
+              <input
+                type="checkbox"
+                className="mt-0.5"
+                checked={redeployDb}
+                onChange={(e) => setRedeployDb(e.target.checked)}
+              />
+              <span>
+                <strong>Redeploy database PostgreSQL juga?</strong> (<code className="font-mono">{inst.dbContainerName}</code>)
+                <span className="block text-slate-500 mt-0.5">
+                  Jika dicentang, container PostgreSQL juga akan dibuat ulang (volume data tetap aman, namun koneksi DB terputus sementara). Jika tidak dicentang, hanya container Odoo yang di-redeploy.
+                </span>
+              </span>
+            </label>
+          ) : inst.dbMode !== 'none' ? (
+            <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
+              Mode database <strong>{inst.dbMode}</strong>: container PostgreSQL tidak ikut di-redeploy.
+            </div>
+          ) : null}
           <div className="flex justify-end gap-2">
             <button
               type="button"
@@ -2778,7 +2787,7 @@ export function InstanceDetail({
               onClick={async () => {
                 setBusyAction('redeploy')
                 try {
-                  await api.redeployInstance(inst.id)
+                  await api.redeployInstance(inst.id, redeployDb)
                   setShowRedeployConfirm(false)
                   setHideDeployCard(false)
                   setDeploy({
