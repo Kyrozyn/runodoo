@@ -6,6 +6,37 @@ Built with a **Go** backend (single lightweight static binary with minimal RAM f
 
 ---
 
+## Quick Start
+
+### 1. One-Line Automated Install (Recommended)
+
+Automatically detects your OS (Ubuntu, Debian, RHEL/Rocky/Alma/Fedora, Alpine, Arch, openSUSE, or Google COS), installs `git` (or falls back to tarball on Google COS), clones into `$HOME/runodoo`, installs Docker if missing, builds the image, and starts RunOdoo on port `3000`:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Kyrozyn/runodoo/main/quick-install.sh | bash
+```
+
+*(Direct script link: [`quick-install.sh`](https://raw.githubusercontent.com/Kyrozyn/runodoo/main/quick-install.sh))*
+
+### 2. Manual Clone & Install
+
+```bash
+git clone https://github.com/Kyrozyn/runodoo.git
+cd runodoo
+chmod +x install-runodoo.sh
+./install-runodoo.sh
+```
+
+The script automatically detects **Google COS** or **standard Linux**, installs Docker if missing (non-COS), configures Docker DNS, prepares `/var/runodoo`, builds the `runodoo:latest` Docker image, and starts the container on port `3000`.
+
+### Alternative: Docker Compose
+
+```bash
+docker compose up -d --build
+```
+
+---
+
 ## Screenshots
 
 ### Dashboard
@@ -84,37 +115,6 @@ Google COS uses a read-only root filesystem and comes with Docker pre-installed 
   - `3000` — Initial RunOdoo Control Panel access *(can be closed once Panel Domain + HTTPS hardening is enabled)*
   - `80` and `443` — HTTP/HTTPS traffic for Nginx reverse proxy & Let's Encrypt Certbot challenges
   - Any direct Odoo HTTP ports (e.g. `8069+`) only if you choose not to route exclusively via Nginx domains.
-
----
-
-## Quick Start
-
-### 1. One-Line Automated Install (Recommended)
-
-Automatically detects your OS (Ubuntu, Debian, RHEL/Rocky/Alma/Fedora, Alpine, Arch, openSUSE, or Google COS), installs `git` (or falls back to tarball on Google COS), clones into `$HOME/runodoo`, installs Docker if missing, builds the image, and starts RunOdoo on port `3000`:
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/Kyrozyn/runodoo/main/quick-install.sh | bash
-```
-
-*(Direct script link: [`quick-install.sh`](https://raw.githubusercontent.com/Kyrozyn/runodoo/main/quick-install.sh))*
-
-### 2. Manual Clone & Install
-
-```bash
-git clone https://github.com/Kyrozyn/runodoo.git
-cd runodoo
-chmod +x install-runodoo.sh
-./install-runodoo.sh
-```
-
-The script automatically detects **Google COS** or **standard Linux**, installs Docker if missing (non-COS), configures Docker DNS, prepares `/var/runodoo`, builds the `runodoo:latest` Docker image, and starts the container on port `3000`.
-
-### Alternative: Docker Compose
-
-```bash
-docker compose up -d --build
-```
 
 ---
 
