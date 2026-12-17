@@ -245,7 +245,7 @@ export function BackupJobDetail({
                         setResolving(false)
                       }
                     }}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-brand px-4 py-2 text-xs font-semibold text-white hover:bg-brand-hover disabled:opacity-60 cursor-pointer"
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#714B67] px-4 py-2 text-xs font-semibold text-white hover:bg-[#5c3c54] disabled:opacity-60 cursor-pointer"
                   >
                     {resolving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
                     Konversi ke .sql dulu ({job.targetDbImage || 'postgres:17-alpine'})
