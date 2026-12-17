@@ -89,16 +89,21 @@ Google COS uses a read-only root filesystem and comes with Docker pre-installed 
 
 ## Quick Start
 
-### 1. Clone the Repository
+### 1. One-Line Automated Install (Recommended)
+
+Automatically detects your OS (Ubuntu, Debian, RHEL/Rocky/Alma/Fedora, Alpine, Arch, openSUSE, or Google COS), installs `git` (or falls back to tarball on Google COS), clones into `$HOME/runodoo`, installs Docker if missing, builds the image, and starts RunOdoo on port `3000`:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Kyrozyn/runodoo/main/quick-install.sh | bash
+```
+
+*(Direct script link: [`quick-install.sh`](https://raw.githubusercontent.com/Kyrozyn/runodoo/main/quick-install.sh))*
+
+### 2. Manual Clone & Install
 
 ```bash
 git clone https://github.com/Kyrozyn/runodoo.git
 cd runodoo
-```
-
-### 2. Run the Installer (Recommended for Google COS & Linux)
-
-```bash
 chmod +x install-runodoo.sh
 ./install-runodoo.sh
 ```
