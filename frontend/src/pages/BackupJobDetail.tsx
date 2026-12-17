@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { AlertCircle, ArrowLeft, Ban, CheckCircle2, Clock, Database, FileText, Gauge, Loader2, Timer } from 'lucide-react'
+import { AlertCircle, AlertTriangle, ArrowLeft, Ban, CheckCircle2, Clock, Database, FileText, Gauge, Loader2, Timer } from 'lucide-react'
 import { api } from '../api/client'
 import type { BackupJob } from '../types'
 import { formatBytes } from '../components/UI'
@@ -40,6 +40,9 @@ export function BackupJobDetail({
   const [job, setJob] = useState<BackupJob | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [cancelling, setCancelling] = useState(false)
+  const [resolving, setResolving] = useState(false)
+  const [showUpgradeConfirm, setShowUpgradeConfirm] = useState(false)
+  const [confirmInstanceInput, setConfirmInstanceInput] = useState('')
   const [, setTick] = useState(0)
   const logEndRef = useRef<HTMLDivElement | null>(null)
 
@@ -58,11 +61,11 @@ export function BackupJobDetail({
     }
     fetchJob()
     const poll = setInterval(() => {
-      if (job && job.status !== 'queued' && job.status !== 'running') return
+      if (job && job.status !== 'queued' && job.status !== 'running' && job.status !== 'awaiting_action') return
       fetchJob()
     }, 1000)
     const clock = setInterval(() => {
-      if (job && (job.status === 'queued' || job.status === 'running')) {
+      if (job && (job.status === 'queued' || job.status === 'running' || job.status === 'awaiting_action')) {
         setTick((t) => t + 1)
       }
     }, 1000)
@@ -121,7 +124,12 @@ export function BackupJobDetail({
                 <Ban className="h-3.5 w-3.5" /> Cancelled
               </span>
             )}
-            {(job.status === 'queued' || job.status === 'running') && (
+            {job.status === 'awaiting_action' && (
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-300 bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-800">
+                <AlertTriangle className="h-3.5 w-3.5" /> Action Required
+              </span>
+            )}
+            {(job.status === 'queued' || job.status === 'running' || job.status === 'awaiting_action') && (
               <button
                 type="button"
                 disabled={cancelling}
@@ -187,7 +195,9 @@ export function BackupJobDetail({
                     ? 'bg-rose-500'
                     : job.status === 'cancelled'
                       ? 'bg-slate-400'
-                      : job.status === 'completed'
+                      : job.status === 'awaiting_action'
+                        ? 'bg-amber-500'
+                        : job.status === 'completed'
                       ? 'bg-emerald-500'
                       : 'bg-[#714B67]'
                 }`}
@@ -198,6 +208,114 @@ export function BackupJobDetail({
             {job.error && (
               <div className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-800">
                 <strong>Error:</strong> {job.error}
+              </div>
+            )}
+
+            {job.status === 'awaiting_action' && (
+              <div className="rounded-xl border border-amber-300 bg-amber-50/90 p-5 space-y-4">
+                <div className="flex items-start gap-3">
+                  <AlertTriangle className="h-5 w-5 text-amber-600 shrink-0 mt-0.5" />
+                  <div className="space-y-1 text-xs text-amber-900">
+                    <div className="text-sm font-bold">Perbedaan Versi PostgreSQL Terdeteksi</div>
+                    <p>
+                      File dump menggunakan format{' '}
+                      <code className="rounded bg-amber-100 px-1.5 py-0.5 font-mono font-semibold">
+                        {job.dumpFormatVer ? `v${job.dumpFormatVer}` : 'lebih baru'}
+                      </code>{' '}
+                      yang tidak didukung oleh container PostgreSQL saat ini (
+                      <code className="rounded bg-amber-100 px-1.5 py-0.5 font-mono">{job.currentDbImage || 'postgres:16-alpine'}</code>).
+                      Database target belum diubah. Pilih tindakan berikut:
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap gap-2.5">
+                  <button
+                    type="button"
+                    disabled={resolving}
+                    onClick={async () => {
+                      setResolving(true)
+                      setError(null)
+                      try {
+                        const updated = await api.resolveBackupJobMismatch(job.id, 'convert')
+                        setJob(updated)
+                      } catch (err) {
+                        setError(err instanceof Error ? err.message : 'Gagal memilih konversi SQL')
+                      } finally {
+                        setResolving(false)
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-brand px-4 py-2 text-xs font-semibold text-white hover:bg-brand-hover disabled:opacity-60 cursor-pointer"
+                  >
+                    {resolving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+                    Konversi ke .sql dulu ({job.targetDbImage || 'postgres:17-alpine'})
+                  </button>
+
+                  {job.canUpgradeDb && (
+                    <button
+                      type="button"
+                      disabled={resolving}
+                      onClick={() => {
+                        setShowUpgradeConfirm((v) => !v)
+                        setConfirmInstanceInput('')
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-rose-300 bg-rose-50 px-4 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-60 cursor-pointer"
+                    >
+                      Ubah versi DB ke {job.targetDbImage || 'postgres:17-alpine'} &amp; Hapus Semua Data
+                    </button>
+                  )}
+                </div>
+
+                {!job.canUpgradeDb && (
+                  <p className="text-[11px] text-amber-800">
+                    Mode Shared / Remote PostgreSQL tidak mendukung upgrade versi container otomatis — hanya opsi konversi ke <code>.sql</code> yang tersedia.
+                  </p>
+                )}
+
+                {job.canUpgradeDb && showUpgradeConfirm && (
+                  <div className="rounded-lg border border-rose-300 bg-rose-50 p-4 space-y-3 text-xs text-rose-900">
+                    <div className="font-bold text-rose-800">
+                      Peringatan Keras: Seluruh Database di Container Dedicated Akan Dihapus!
+                    </div>
+                    <p>
+                      Tindakan ini akan menghapus seluruh folder <code>pgdata</code> pada instance{' '}
+                      <strong className="font-mono">{job.instanceName}</strong>, mengganti image ke{' '}
+                      <strong className="font-mono">{job.targetDbImage || 'postgres:17-alpine'}</strong>, lalu me-restore{' '}
+                      <strong className="font-mono">{job.dbName}</strong>. Ketik{' '}
+                      <code className="rounded bg-rose-100 px-1.5 py-0.5 font-mono font-bold">{job.instanceName}</code> untuk konfirmasi:
+                    </p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        type="text"
+                        value={confirmInstanceInput}
+                        onChange={(e) => setConfirmInstanceInput(e.target.value)}
+                        placeholder={job.instanceName}
+                        className="rounded-lg border border-rose-300 bg-white px-3 py-1.5 text-xs font-mono text-slate-900"
+                      />
+                      <button
+                        type="button"
+                        disabled={resolving || confirmInstanceInput.trim() !== job.instanceName}
+                        onClick={async () => {
+                          setResolving(true)
+                          setError(null)
+                          try {
+                            const updated = await api.resolveBackupJobMismatch(job.id, 'upgrade', confirmInstanceInput.trim())
+                            setJob(updated)
+                            setShowUpgradeConfirm(false)
+                          } catch (err) {
+                            setError(err instanceof Error ? err.message : 'Gagal memulai upgrade PostgreSQL')
+                          } finally {
+                            setResolving(false)
+                          }
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-50 cursor-pointer"
+                      >
+                        {resolving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+                        Konfirmasi: Hapus Semua &amp; Upgrade ke {job.targetDbImage || 'postgres:17-alpine'}
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 

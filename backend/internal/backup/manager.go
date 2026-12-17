@@ -59,7 +59,10 @@ func (m *Manager) StartScheduler() {
 	now := time.Now()
 	_ = m.store.Update(func(s *models.State) error {
 		for i := range s.BackupJobs {
-			if s.BackupJobs[i].Status == models.BackupJobQueued || s.BackupJobs[i].Status == models.BackupJobRunning {
+			if s.BackupJobs[i].Status == models.BackupJobQueued || s.BackupJobs[i].Status == models.BackupJobRunning || s.BackupJobs[i].Status == models.BackupJobAwaitingAction {
+				if s.BackupJobs[i].CleanupZip && s.BackupJobs[i].ZipPath != "" {
+					_ = os.Remove(s.BackupJobs[i].ZipPath)
+				}
 				s.BackupJobs[i].Status = models.BackupJobFailed
 				s.BackupJobs[i].Error = "interrupted by server restart"
 				s.BackupJobs[i].Step = "Interrupted"
@@ -303,7 +306,7 @@ func (m *Manager) ClearFinishedJobs() error {
 	return m.store.Update(func(s *models.State) error {
 		kept := make([]models.BackupJob, 0, len(s.BackupJobs))
 		for _, j := range s.BackupJobs {
-			if j.Status == models.BackupJobQueued || j.Status == models.BackupJobRunning {
+			if j.Status == models.BackupJobQueued || j.Status == models.BackupJobRunning || j.Status == models.BackupJobAwaitingAction {
 				kept = append(kept, j)
 			}
 		}
@@ -376,8 +379,13 @@ func (m *Manager) executeJob(jobID string) {
 		return
 	}
 
+	keepZip := false
 	if job.CleanupZip && job.ZipPath != "" {
-		defer os.Remove(job.ZipPath)
+		defer func() {
+			if !keepZip {
+				_ = os.Remove(job.ZipPath)
+			}
+		}()
 	}
 
 	started := time.Now()
@@ -466,8 +474,27 @@ func (m *Manager) executeJob(jobID string) {
 			Neutralize:        job.Neutralize,
 			SkipIndexes:       job.SkipIndexes,
 			SkipUniqueIndexes: job.SkipUniqueIndexes,
+			MismatchAction:    job.MismatchAction,
 		}, onProgress)
 		if err != nil {
+			var mmErr *dumpVersionMismatchError
+			if errors.As(err, &mmErr) {
+				keepZip = true
+				_ = m.updateJob(jobID, func(j *models.BackupJob) {
+					j.Status = models.BackupJobAwaitingAction
+					j.Step = fmt.Sprintf("Version mismatch: dump v%s vs %s — waiting for your choice", mmErr.ArchiveVer, mmErr.CurrentImage)
+					j.DumpFormatVer = mmErr.ArchiveVer
+					j.CurrentDBImage = mmErr.CurrentImage
+					j.TargetDBImage = mmErr.TargetImage
+					j.CanUpgradeDB = mmErr.CanUpgrade
+					j.Error = ""
+					j.Logs = append(j.Logs,
+						fmt.Sprintf("VERSION MISMATCH: %s", mmErr.Error()),
+						"Paused before modifying database. Please choose 'Convert to .sql' or 'Upgrade PostgreSQL & Wipe All Data' in the UI.",
+					)
+				})
+				return
+			}
 			if errors.Is(ctx.Err(), context.Canceled) && job.DBName != "" {
 				termCtx, termCancel := context.WithTimeout(context.Background(), 5*time.Second)
 				m.db.TerminateDatabaseConnections(termCtx, inst, job.DBName)
@@ -610,11 +637,11 @@ func (m *Manager) CancelJob(jobID string) (*models.BackupJob, error) {
 	if found == nil {
 		return nil, fmt.Errorf("backup job not found")
 	}
-	if found.Status != models.BackupJobQueued && found.Status != models.BackupJobRunning {
+	if found.Status != models.BackupJobQueued && found.Status != models.BackupJobRunning && found.Status != models.BackupJobAwaitingAction {
 		return nil, fmt.Errorf("job is already %s", found.Status)
 	}
 
-	if found.Status == models.BackupJobQueued {
+	if found.Status == models.BackupJobQueued || found.Status == models.BackupJobAwaitingAction {
 		now := time.Now()
 		if found.CleanupZip && found.ZipPath != "" {
 			_ = os.Remove(found.ZipPath)
@@ -623,7 +650,7 @@ func (m *Manager) CancelJob(jobID string) (*models.BackupJob, error) {
 			j.Status = models.BackupJobCancelled
 			j.Step = "Cancelled"
 			j.Error = "cancelled by user"
-			j.Logs = append(j.Logs, "CANCELLED: removed from queue by user")
+			j.Logs = append(j.Logs, "CANCELLED: stopped by user")
 			j.FinishedAt = &now
 		})
 	} else {
@@ -646,6 +673,75 @@ func (m *Manager) CancelJob(jobID string) (*models.BackupJob, error) {
 				}()
 			}
 		}
+	}
+
+	st = m.store.Get()
+	for i := range st.BackupJobs {
+		if st.BackupJobs[i].ID == jobID {
+			cp := st.BackupJobs[i]
+			return &cp, nil
+		}
+	}
+	return found, nil
+}
+
+// ResolveMismatch resumes a paused restore job after the user chooses "convert" or "upgrade".
+func (m *Manager) ResolveMismatch(jobID, action, confirmInstanceName string) (*models.BackupJob, error) {
+	action = strings.TrimSpace(action)
+	if action != "convert" && action != "upgrade" {
+		return nil, fmt.Errorf("invalid action %q (expected 'convert' or 'upgrade')", action)
+	}
+
+	st := m.store.Get()
+	var found *models.BackupJob
+	for i := range st.BackupJobs {
+		if st.BackupJobs[i].ID == jobID {
+			cp := st.BackupJobs[i]
+			found = &cp
+			break
+		}
+	}
+	if found == nil {
+		return nil, fmt.Errorf("backup job not found")
+	}
+	if found.Status != models.BackupJobAwaitingAction {
+		return nil, fmt.Errorf("job is not awaiting version mismatch decision (status: %s)", found.Status)
+	}
+	if action == "upgrade" {
+		if !found.CanUpgradeDB {
+			return nil, fmt.Errorf("PostgreSQL version upgrade is only available for dedicated PostgreSQL containers")
+		}
+		if strings.TrimSpace(confirmInstanceName) != found.InstanceName {
+			return nil, fmt.Errorf("confirmation failed: instance name does not match '%s'", found.InstanceName)
+		}
+	}
+
+	stepMsg := "Queued (converting dump to SQL)..."
+	logMsg := "User chose: Convert dump to .sql and restore via psql."
+	if action == "upgrade" {
+		stepMsg = fmt.Sprintf("Queued (upgrading PostgreSQL to %s)...", found.TargetDBImage)
+		logMsg = fmt.Sprintf("User chose: Wipe all data and upgrade PostgreSQL to %s.", found.TargetDBImage)
+	}
+
+	_ = m.updateJob(jobID, func(j *models.BackupJob) {
+		j.MismatchAction = action
+		j.Status = models.BackupJobQueued
+		j.Error = ""
+		j.Step = stepMsg
+		j.Logs = append(j.Logs, logMsg)
+	})
+
+	select {
+	case m.jobCh <- jobID:
+	default:
+		now := time.Now()
+		_ = m.updateJob(jobID, func(j *models.BackupJob) {
+			j.Status = models.BackupJobFailed
+			j.Error = "backup job queue is full"
+			j.Step = "Failed"
+			j.FinishedAt = &now
+		})
+		return nil, fmt.Errorf("backup job queue is full")
 	}
 
 	st = m.store.Get()
@@ -807,6 +903,17 @@ type restoreProgress struct {
 	Logs             []string
 }
 
+type dumpVersionMismatchError struct {
+	ArchiveVer   string
+	CurrentImage string
+	TargetImage  string
+	CanUpgrade   bool
+}
+
+func (e *dumpVersionMismatchError) Error() string {
+	return fmt.Sprintf("dump format v%s is unsupported by %s (recommended: %s)", e.ArchiveVer, e.CurrentImage, e.TargetImage)
+}
+
 // RestoreBackup restores a .zip, .sql, or .dump/.backup file into targetDBName.
 func (m *Manager) RestoreBackup(ctx context.Context, inst models.OdooInstance, archivePath, targetDBName string) error {
 	return m.restoreBackupWithProgress(ctx, inst, archivePath, targetDBName, RestoreOptions{}, nil)
@@ -896,11 +1003,26 @@ func (m *Manager) restoreBackupWithProgress(ctx context.Context, inst models.Odo
 		return fmt.Errorf("unsupported restore format %q (expected .zip, .sql, .dump, or .backup)", ext)
 	}
 
-	// Recreate target database cleanly (DropDatabase also removes any old filestore)
-	setStep("Recreating target database...")
-	_ = m.db.DropDatabase(ctx, inst, targetDBName)
-	if err := m.db.CreateDatabase(ctx, inst, targetDBName); err != nil {
-		return fmt.Errorf("failed creating target database: %w", err)
+	recreateTargetDB := func() error {
+		// Recreate target database cleanly (DropDatabase also removes any old filestore)
+		setStep("Recreating target database...")
+		_ = m.db.DropDatabase(ctx, inst, targetDBName)
+		if err := m.db.CreateDatabase(ctx, inst, targetDBName); err != nil {
+			return fmt.Errorf("failed creating target database: %w", err)
+		}
+		return nil
+	}
+
+	getCurrentDBImage := func() string {
+		if inst.DBContainerName != "" {
+			if insp, iErr := m.docker.InspectContainer(ctx, inst.DBContainerName); iErr == nil && strings.TrimSpace(insp.Config.Image) != "" {
+				return strings.TrimSpace(insp.Config.Image)
+			}
+		}
+		if strings.TrimSpace(inst.DBImage) != "" {
+			return strings.TrimSpace(inst.DBImage)
+		}
+		return "postgres:16-alpine"
 	}
 
 	pgUser, pgPass := m.db.AdminCredsForInstance(inst)
@@ -978,44 +1100,14 @@ func (m *Manager) restoreBackupWithProgress(ctx context.Context, inst models.Odo
 	}
 
 	if dumpSourcePath != "" {
-		fi, err := os.Stat(dumpSourcePath)
-		if err != nil {
-			return err
+		archiveVer := detectPGDumpVersion(dumpSourcePath)
+		if archiveVer != "" {
+			setStep(fmt.Sprintf("Detected PostgreSQL dump format v%s", archiveVer))
 		}
-		totalBytes := fi.Size()
+		currentImg := getCurrentDBImage()
+		targetImg := suggestTargetPGImage(archiveVer, currentImg)
 
-		var pgHostTempDir string
-		if inst.DBMode == models.DBModeShared {
-			pgHostTempDir = filepath.Join(m.cfg.DataDir, "postgres-shared")
-		} else {
-			pgHostTempDir = filepath.Join(m.cfg.InstancesDir(), inst.Name, "pgdata")
-		}
-		tmpFileName := "runodoo_restore_" + randomID() + ext
-		hostDataPath := filepath.Join(pgHostTempDir, tmpFileName)
-		pgContainerTempPath := "/var/lib/postgresql/data/" + tmpFileName
-
-		setStep("Staging dump file...")
-		if err := copyFile(dumpSourcePath, hostDataPath); err != nil {
-			return err
-		}
-		defer os.Remove(hostDataPath)
-
-		// Detect PGDMP header version if present
-		if ver := detectPGDumpVersion(dumpSourcePath); ver != "" {
-			setStep(fmt.Sprintf("Detected PostgreSQL dump format v%s", ver))
-		}
-
-		// Count TOC items for progress estimation
-		var totalItems int64
-		tocOut, tocCode, tocErr := m.docker.Exec(ctx, inst.DBContainerName, []string{
-			"pg_restore", "-l", pgContainerTempPath,
-		}, pgEnv)
-		if tocErr == nil && tocCode == 0 {
-			totalItems = countTOCItems(tocOut)
-		}
-
-		convertWithNewerPG := func() error {
-			const compatImage = "postgres:17-alpine"
+		convertWithNewerPG := func(compatImage, workDir, hostWorkDir, fileName string, totalBytes int64) error {
 			if !m.docker.ImageExists(ctx, compatImage) {
 				setStep("Pulling " + compatImage + " for newer dump compatibility...")
 				if err := m.docker.PullImageWithProgress(ctx, compatImage, addLog); err != nil {
@@ -1028,15 +1120,15 @@ func (m *Manager) restoreBackupWithProgress(ctx context.Context, inst models.Odo
 			tocLogs, tocExit, _ := m.docker.RunOneShot(ctx, docker.CreateContainerSpec{
 				Name:  "runodoo-pgtoc-" + randomID(),
 				Image: compatImage,
-				Binds: []string{pgHostTempDir + ":/work"},
-				Cmd:   []string{"pg_restore", "-l", "/work/" + tmpFileName},
+				Binds: []string{hostWorkDir + ":/work"},
+				Cmd:   []string{"pg_restore", "-l", "/work/" + fileName},
 			})
 			if tocExit == 0 && tocLogs != "" {
 				compatTotalItems = countTOCItems(tocLogs)
 			}
 
 			convertedSQLName := "runodoo_converted_" + randomID() + ".sql"
-			convertedHostSQLPath := filepath.Join(pgHostTempDir, convertedSQLName)
+			convertedHostSQLPath := filepath.Join(workDir, convertedSQLName)
 			defer os.Remove(convertedHostSQLPath)
 
 			setStep("Converting newer dump format to SQL using " + compatImage + "...")
@@ -1044,8 +1136,8 @@ func (m *Manager) restoreBackupWithProgress(ctx context.Context, inst models.Odo
 				Name:          "runodoo-pgrestore-" + randomID(),
 				Image:         compatImage,
 				RestartPolicy: "no",
-				Binds:         []string{pgHostTempDir + ":/work"},
-				Cmd:           []string{"pg_restore", "-v", "--no-owner", "--no-privileges", "-f", "/work/" + convertedSQLName, "/work/" + tmpFileName},
+				Binds:         []string{hostWorkDir + ":/work"},
+				Cmd:           []string{"pg_restore", "-v", "--no-owner", "--no-privileges", "-f", "/work/" + convertedSQLName, "/work/" + fileName},
 			})
 			if err != nil {
 				return fmt.Errorf("compat pg_restore create failed: %w", err)
@@ -1146,103 +1238,182 @@ func (m *Manager) restoreBackupWithProgress(ctx context.Context, inst models.Odo
 			return runSQLStdin(convertedHostSQLPath)
 		}
 
-		if tocErr == nil && tocCode != 0 && strings.Contains(tocOut, "unsupported version") {
-			if err := convertWithNewerPG(); err != nil {
-				return err
-			}
-		} else {
-			var processedItems atomic.Int64
-			started := time.Now()
-			doneCh := make(chan struct{})
-			go func() {
-				ticker := time.NewTicker(1 * time.Second)
-				defer ticker.Stop()
-				for {
-					select {
-					case <-doneCh:
-						return
-					case <-ticker.C:
-						doneItems := processedItems.Load()
-						elapsed := time.Since(started).Seconds()
-						var pct, speed float64
-						var processedBytes, eta int64
-						if totalItems > 0 {
-							ratio := float64(doneItems) / float64(totalItems)
-							if ratio > 0.99 {
-								ratio = 0.99
-							}
-							pct = ratio * 100
-							processedBytes = int64(float64(totalBytes) * ratio)
-						}
-						if elapsed > 0.2 && processedBytes > 0 {
-							speed = float64(processedBytes) / elapsed
-							if totalBytes > processedBytes {
-								eta = int64(float64(totalBytes-processedBytes) / speed)
-							}
-						}
-						emit("Restoring PostgreSQL dump (pg_restore)...", totalBytes, processedBytes, pct, speed, eta)
-					}
-				}
-			}()
-
-			var outBuf bytes.Buffer
-			lw := &lineLogWriter{
-				onLine: func(line string) {
-					addLog(line)
-					if isPGRestoreProgressLine(line) {
-						processedItems.Add(1)
-					}
-				},
-			}
-			mw := io.MultiWriter(&outBuf, lw)
-			pgRestoreArgs := []string{"pg_restore", "--no-owner", "-v", "-U", pgUser, "-d", targetDBName}
-			if tocErr == nil && tocCode == 0 && (opts.SkipIndexes || opts.SkipUniqueIndexes) {
-				var uniqueNames map[string]bool
-				if !opts.SkipUniqueIndexes {
-					schemaOut, schemaCode, schemaErr := m.docker.Exec(ctx, inst.DBContainerName, []string{
-						"pg_restore", "-s", pgContainerTempPath,
-					}, pgEnv)
-					if schemaErr == nil && schemaCode == 0 {
-						uniqueNames = extractUniqueIndexNames(schemaOut)
-					}
-				}
-				filteredTOC, skipped := filterPGRestoreTOC(tocOut, uniqueNames, opts.SkipIndexes, opts.SkipUniqueIndexes)
-				if skipped > 0 {
-					tocName := "runodoo_toc_" + randomID() + ".lst"
-					hostTOCPath := filepath.Join(pgHostTempDir, tocName)
-					if wErr := os.WriteFile(hostTOCPath, []byte(filteredTOC), 0o600); wErr == nil {
-						defer os.Remove(hostTOCPath)
-						pgRestoreArgs = append(pgRestoreArgs, "-L", "/var/lib/postgresql/data/"+tocName)
-						totalItems = countTOCItems(filteredTOC)
-						addLog(fmt.Sprintf("Skipping %d index(es) from pg_restore TOC.", skipped))
-					}
-				}
-			}
-			pgRestoreArgs = append(pgRestoreArgs, pgContainerTempPath)
-
-			setStep("Restoring PostgreSQL dump (pg_restore)...")
-			code, err := m.docker.ExecStreamCombined(ctx, inst.DBContainerName, pgRestoreArgs, pgEnv, mw)
-			close(doneCh)
-			lw.Flush()
-			emit(curProg.Step, totalBytes, curProg.ProcessedBytes, curProg.ProgressPct, curProg.SpeedBytesPerSec, curProg.EtaSeconds)
+			fi, err := os.Stat(dumpSourcePath)
 			if err != nil {
 				return err
 			}
-			outStr := outBuf.String()
-			if code != 0 && strings.Contains(outStr, "unsupported version") {
-				if err := convertWithNewerPG(); err != nil {
+			totalBytes := fi.Size()
+
+			if opts.MismatchAction == "upgrade" {
+				if inst.DBMode != models.DBModeDedicated {
+					return fmt.Errorf("PostgreSQL version upgrade is only supported for dedicated PostgreSQL containers")
+				}
+				setStep(fmt.Sprintf("Wiping all data & upgrading %s to %s...", inst.DBContainerName, targetImg))
+				if err := m.db.RecreateDedicatedPostgresWithImage(ctx, inst, targetImg, addLog); err != nil {
 					return err
 				}
-			} else if code != 0 && strings.Contains(outStr, "text format dump") {
-				setStep("Detected plain SQL dump; restoring via psql...")
-				if err := runSQLStdin(dumpSourcePath); err != nil {
-					return err
+				if updatedInst, ok := m.store.FindInstance(inst.ID); ok {
+					inst = updatedInst
 				}
-			} else if code != 0 {
-				return fmt.Errorf("pg_restore failed (exit %d): %s", code, strings.TrimSpace(outStr))
 			}
-		}
+
+			var pgHostTempDir, pgBindHostDir string
+			if inst.DBMode == models.DBModeShared {
+				pgHostTempDir = filepath.Join(m.cfg.DataDir, "postgres-shared")
+				pgBindHostDir = filepath.Join(m.cfg.HostDataDir, "postgres-shared")
+			} else {
+				pgHostTempDir = filepath.Join(m.cfg.InstancesDir(), inst.Name, "pgdata")
+				pgBindHostDir = filepath.Join(m.cfg.HostInstancesDir(), inst.Name, "pgdata")
+			}
+			tmpFileName := "runodoo_restore_" + randomID() + ext
+			hostDataPath := filepath.Join(pgHostTempDir, tmpFileName)
+			pgContainerTempPath := "/var/lib/postgresql/data/" + tmpFileName
+
+			setStep("Staging dump file...")
+			if err := copyFile(dumpSourcePath, hostDataPath); err != nil {
+				return err
+			}
+			defer os.Remove(hostDataPath)
+
+			// Count TOC items for progress estimation & version compatibility check
+			var totalItems int64
+			tocOut, tocCode, tocErr := m.docker.Exec(ctx, inst.DBContainerName, []string{
+				"pg_restore", "-l", pgContainerTempPath,
+			}, pgEnv)
+			if tocErr == nil && tocCode == 0 {
+				totalItems = countTOCItems(tocOut)
+			}
+
+			if tocErr == nil && tocCode != 0 && strings.Contains(tocOut, "unsupported version") {
+				if opts.MismatchAction == "" {
+					return &dumpVersionMismatchError{
+						ArchiveVer:   archiveVer,
+						CurrentImage: currentImg,
+						TargetImage:  targetImg,
+						CanUpgrade:   inst.DBMode == models.DBModeDedicated,
+					}
+				}
+				if err := recreateTargetDB(); err != nil {
+					return err
+				}
+				if err := convertWithNewerPG(targetImg, pgHostTempDir, pgBindHostDir, tmpFileName, totalBytes); err != nil {
+					return err
+				}
+			} else {
+				if opts.MismatchAction == "upgrade" {
+					setStep(fmt.Sprintf("Creating target database '%s'...", targetDBName))
+					if err := m.db.CreateDatabase(ctx, inst, targetDBName); err != nil {
+						return fmt.Errorf("failed creating target database: %w", err)
+					}
+				} else {
+					if err := recreateTargetDB(); err != nil {
+						return err
+					}
+				}
+
+				var processedItems atomic.Int64
+				started := time.Now()
+				doneCh := make(chan struct{})
+				go func() {
+					ticker := time.NewTicker(1 * time.Second)
+					defer ticker.Stop()
+					for {
+						select {
+						case <-doneCh:
+							return
+						case <-ticker.C:
+							doneItems := processedItems.Load()
+							elapsed := time.Since(started).Seconds()
+							var pct, speed float64
+							var processedBytes, eta int64
+							if totalItems > 0 {
+								ratio := float64(doneItems) / float64(totalItems)
+								if ratio > 0.99 {
+									ratio = 0.99
+								}
+								pct = ratio * 100
+								processedBytes = int64(float64(totalBytes) * ratio)
+							}
+							if elapsed > 0.2 && processedBytes > 0 {
+								speed = float64(processedBytes) / elapsed
+								if totalBytes > processedBytes {
+									eta = int64(float64(totalBytes-processedBytes) / speed)
+								}
+							}
+							emit("Restoring PostgreSQL dump (pg_restore)...", totalBytes, processedBytes, pct, speed, eta)
+						}
+					}
+				}()
+
+				var outBuf bytes.Buffer
+				lw := &lineLogWriter{
+					onLine: func(line string) {
+						addLog(line)
+						if isPGRestoreProgressLine(line) {
+							processedItems.Add(1)
+						}
+					},
+				}
+				mw := io.MultiWriter(&outBuf, lw)
+				pgRestoreArgs := []string{"pg_restore", "--no-owner", "-v", "-U", pgUser, "-d", targetDBName}
+				if tocErr == nil && tocCode == 0 && (opts.SkipIndexes || opts.SkipUniqueIndexes) {
+					var uniqueNames map[string]bool
+					if !opts.SkipUniqueIndexes {
+						schemaOut, schemaCode, schemaErr := m.docker.Exec(ctx, inst.DBContainerName, []string{
+							"pg_restore", "-s", pgContainerTempPath,
+						}, pgEnv)
+						if schemaErr == nil && schemaCode == 0 {
+							uniqueNames = extractUniqueIndexNames(schemaOut)
+						}
+					}
+					filteredTOC, skipped := filterPGRestoreTOC(tocOut, uniqueNames, opts.SkipIndexes, opts.SkipUniqueIndexes)
+					if skipped > 0 {
+						tocName := "runodoo_toc_" + randomID() + ".lst"
+						hostTOCPath := filepath.Join(pgHostTempDir, tocName)
+						if wErr := os.WriteFile(hostTOCPath, []byte(filteredTOC), 0o600); wErr == nil {
+							defer os.Remove(hostTOCPath)
+							pgRestoreArgs = append(pgRestoreArgs, "-L", "/var/lib/postgresql/data/"+tocName)
+							totalItems = countTOCItems(filteredTOC)
+							addLog(fmt.Sprintf("Skipping %d index(es) from pg_restore TOC.", skipped))
+						}
+					}
+				}
+				pgRestoreArgs = append(pgRestoreArgs, pgContainerTempPath)
+
+				setStep("Restoring PostgreSQL dump (pg_restore)...")
+				code, err := m.docker.ExecStreamCombined(ctx, inst.DBContainerName, pgRestoreArgs, pgEnv, mw)
+				close(doneCh)
+				lw.Flush()
+				emit(curProg.Step, totalBytes, curProg.ProcessedBytes, curProg.ProgressPct, curProg.SpeedBytesPerSec, curProg.EtaSeconds)
+				if err != nil {
+					return err
+				}
+				outStr := outBuf.String()
+				if code != 0 && strings.Contains(outStr, "unsupported version") {
+					if opts.MismatchAction == "" {
+						return &dumpVersionMismatchError{
+							ArchiveVer:   archiveVer,
+							CurrentImage: currentImg,
+							TargetImage:  targetImg,
+							CanUpgrade:   inst.DBMode == models.DBModeDedicated,
+						}
+					}
+					if err := convertWithNewerPG(targetImg, pgHostTempDir, pgBindHostDir, tmpFileName, totalBytes); err != nil {
+						return err
+					}
+				} else if code != 0 && strings.Contains(outStr, "text format dump") {
+					setStep("Detected plain SQL dump; restoring via psql...")
+					if err := runSQLStdin(dumpSourcePath); err != nil {
+						return err
+					}
+				} else if code != 0 {
+					return fmt.Errorf("pg_restore failed (exit %d): %s", code, strings.TrimSpace(outStr))
+				}
+			}
 	} else {
+		if err := recreateTargetDB(); err != nil {
+			return err
+		}
 		if err := runSQLStdin(sqlSourcePath); err != nil {
 			return err
 		}

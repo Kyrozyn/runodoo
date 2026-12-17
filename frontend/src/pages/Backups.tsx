@@ -315,12 +315,17 @@ export function Backups({
                     <XCircle className="h-3 w-3" /> Failed
                   </span>
                 )}
+                {j.status === 'awaiting_action' && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 border border-amber-300 px-2.5 py-0.5 text-xs font-medium text-amber-800">
+                    <Clock className="h-3 w-3" /> Action Required
+                  </span>
+                )}
                 {j.status === 'cancelled' && (
                   <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 border border-slate-300 px-2.5 py-0.5 text-xs font-medium text-slate-700">
                     <XCircle className="h-3 w-3" /> Cancelled
                   </span>
                 )}
-                {(j.status === 'queued' || j.status === 'running') && (
+                {(j.status === 'queued' || j.status === 'running' || j.status === 'awaiting_action') && (
                   <button
                     type="button"
                     onClick={async () => {

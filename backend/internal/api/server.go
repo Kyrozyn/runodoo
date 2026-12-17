@@ -159,6 +159,7 @@ func (s *Server) Routes() http.Handler {
 	protected.HandleFunc("GET /api/backup-jobs", s.handleListBackupJobs)
 	protected.HandleFunc("GET /api/backup-jobs/{id}", s.handleGetBackupJob)
 	protected.HandleFunc("POST /api/backup-jobs/{id}/cancel", s.handleCancelBackupJob)
+	protected.HandleFunc("POST /api/backup-jobs/{id}/resolve-mismatch", s.handleResolveBackupJobMismatch)
 	protected.HandleFunc("DELETE /api/backup-jobs", s.handleClearBackupJobs)
 	protected.HandleFunc("GET /api/backups/{id}/download", s.handleDownloadBackup)
 	protected.HandleFunc("POST /api/backups/{id}/restore", s.handleRestoreBackup)
@@ -1631,6 +1632,23 @@ func (s *Server) handleCancelBackupJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, job)
+}
+
+func (s *Server) handleResolveBackupJobMismatch(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Action              string `json:"action"`
+		ConfirmInstanceName string `json:"confirmInstanceName"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	job, err := s.backup.ResolveMismatch(r.PathValue("id"), body.Action, body.ConfirmInstanceName)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusAccepted, job)
 }
 
 func (s *Server) handleClearBackupJobs(w http.ResponseWriter, r *http.Request) {

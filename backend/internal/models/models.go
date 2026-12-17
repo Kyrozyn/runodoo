@@ -81,6 +81,7 @@ type OdooInstance struct {
 	RootSubdomainSSL bool             `json:"rootSubdomainSsl"`
 	DBMode          DBMode            `json:"dbMode"`
 	DBContainerName string            `json:"dbContainerName"`
+	DBImage         string            `json:"dbImage,omitempty"`
 	DBHost          string            `json:"dbHost"`
 	DBPort          int               `json:"dbPort"`
 	DBUser          string            `json:"dbUser"`
@@ -186,8 +187,9 @@ const (
 	BackupJobQueued    BackupJobStatus = "queued"
 	BackupJobRunning   BackupJobStatus = "running"
 	BackupJobCompleted BackupJobStatus = "completed"
-	BackupJobFailed    BackupJobStatus = "failed"
-	BackupJobCancelled BackupJobStatus = "cancelled"
+	BackupJobFailed         BackupJobStatus = "failed"
+	BackupJobCancelled      BackupJobStatus = "cancelled"
+	BackupJobAwaitingAction BackupJobStatus = "awaiting_action"
 )
 
 // BackupJob tracks an asynchronous backup or restore task in the FIFO queue.
@@ -215,6 +217,11 @@ type BackupJob struct {
 	Neutralize        bool            `json:"neutralize,omitempty"`
 	SkipIndexes       bool            `json:"skipIndexes,omitempty"`
 	SkipUniqueIndexes bool            `json:"skipUniqueIndexes,omitempty"`
+	MismatchAction    string          `json:"mismatchAction,omitempty"` // "", "convert", "upgrade"
+	DumpFormatVer     string          `json:"dumpFormatVer,omitempty"`  // e.g. "1.16"
+	CurrentDBImage    string          `json:"currentDbImage,omitempty"` // e.g. "postgres:16-alpine"
+	TargetDBImage     string          `json:"targetDbImage,omitempty"`  // e.g. "postgres:17-alpine"
+	CanUpgradeDB      bool            `json:"canUpgradeDb,omitempty"`
 	ZipPath           string          `json:"-"`
 	CleanupZip   bool            `json:"-"`
 	CreatedAt    time.Time       `json:"createdAt"`

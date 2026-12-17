@@ -128,7 +128,10 @@ func (m *Manager) CreateDedicatedPostgres(ctx context.Context, inst models.OdooI
 		return err
 	}
 
-	image := "postgres:16-alpine"
+	image := strings.TrimSpace(inst.DBImage)
+	if image == "" {
+		image = "postgres:16-alpine"
+	}
 	if !m.docker.ImageExists(ctx, image) {
 		if err := m.docker.PullImage(ctx, image); err != nil {
 			return err
@@ -185,6 +188,57 @@ func (m *Manager) CreateDedicatedPostgres(ctx context.Context, inst models.OdooI
 		return err
 	}
 	return m.applyInitialTuning(ctx, inst.DBContainerName, inst.DBUser, inst.DBPassword, sysInfo.TotalRAMMB)
+}
+
+// RecreateDedicatedPostgresWithImage stops/removes the dedicated PostgreSQL container,
+// wipes its pgdata directory, updates DBImage, and recreates it with targetImage.
+func (m *Manager) RecreateDedicatedPostgresWithImage(ctx context.Context, inst models.OdooInstance, targetImage string, onLog func(string)) error {
+	if inst.DBMode != models.DBModeDedicated {
+		return fmt.Errorf("PostgreSQL version upgrade is only supported for dedicated PostgreSQL containers")
+	}
+	targetImage = strings.TrimSpace(targetImage)
+	if targetImage == "" {
+		return fmt.Errorf("target PostgreSQL image is required")
+	}
+
+	_ = m.docker.StopContainer(ctx, inst.DBContainerName, 60)
+	_ = m.docker.RemoveContainer(ctx, inst.DBContainerName, true)
+
+	pgDataDir := filepath.Join(m.cfg.InstancesDir(), inst.Name, "pgdata")
+	if err := os.RemoveAll(pgDataDir); err != nil {
+		return fmt.Errorf("failed wiping pgdata directory: %w", err)
+	}
+	if err := os.MkdirAll(pgDataDir, 0o755); err != nil {
+		return fmt.Errorf("failed recreating pgdata directory: %w", err)
+	}
+
+	if !m.docker.ImageExists(ctx, targetImage) {
+		if onLog != nil {
+			onLog("Pulling " + targetImage + "...")
+			if err := m.docker.PullImageWithProgress(ctx, targetImage, onLog); err != nil {
+				return fmt.Errorf("failed pulling %s: %w", targetImage, err)
+			}
+		} else {
+			if err := m.docker.PullImage(ctx, targetImage); err != nil {
+				return fmt.Errorf("failed pulling %s: %w", targetImage, err)
+			}
+		}
+	}
+
+	if err := m.store.Update(func(s *models.State) error {
+		for i := range s.Instances {
+			if s.Instances[i].ID == inst.ID {
+				s.Instances[i].DBImage = targetImage
+				s.Instances[i].UpdatedAt = time.Now()
+				break
+			}
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	inst.DBImage = targetImage
+	return m.CreateDedicatedPostgres(ctx, inst)
 }
 
 // ListInstanceDatabases lists all user databases owned by or belonging to an Odoo instance.

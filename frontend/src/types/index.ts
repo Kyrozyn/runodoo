@@ -217,7 +217,7 @@ export interface BackupJob {
   id: string
   type: 'backup' | 'restore' | 'duplicate' | 'neutralize' | 'create'
   source: string
-  status: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled'
+  status: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled' | 'awaiting_action'
   instanceId: string
   instanceName: string
   dbName: string
@@ -236,6 +236,11 @@ export interface BackupJob {
   neutralize?: boolean
   skipIndexes?: boolean
   skipUniqueIndexes?: boolean
+  mismatchAction?: string
+  dumpFormatVer?: string
+  currentDbImage?: string
+  targetDbImage?: string
+  canUpgradeDb?: boolean
   createdAt: string
   startedAt?: string
   finishedAt?: string

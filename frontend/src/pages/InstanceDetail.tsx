@@ -119,7 +119,7 @@ export function InstanceDetail({
   }, [upgradeLog])
 
   useEffect(() => {
-    if (!restoreJob || (restoreJob.status !== 'queued' && restoreJob.status !== 'running')) return
+    if (!restoreJob || (restoreJob.status !== 'queued' && restoreJob.status !== 'running' && restoreJob.status !== 'awaiting_action')) return
     const timer = setInterval(async () => {
       try {
         const jobs = await api.listBackupJobs()
@@ -235,7 +235,7 @@ export function InstanceDetail({
         ? jobs.filter((j) => j.instanceId === id && (j.type === 'restore' || j.type === 'create'))
         : []
       setRestoreJobs(filtered)
-      const active = filtered.find((j) => j.status === 'queued' || j.status === 'running')
+      const active = filtered.find((j) => j.status === 'queued' || j.status === 'running' || j.status === 'awaiting_action')
       if (active) {
         setRestoreJob(active)
       }
@@ -1339,16 +1339,18 @@ export function InstanceDetail({
               className={`space-y-2 rounded-lg border px-4 py-3 text-xs ${
                 restoreJob.status === 'failed'
                   ? 'border-rose-200 bg-rose-50 text-rose-800'
-                  : restoreJob.status === 'cancelled'
-                    ? 'border-slate-300 bg-slate-100 text-slate-700'
-                    : restoreJob.status === 'completed'
-                      ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-                      : 'border-purple-200 bg-purple-50 text-purple-900'
+                  : restoreJob.status === 'awaiting_action'
+                    ? 'border-amber-300 bg-amber-50 text-amber-900'
+                    : restoreJob.status === 'cancelled'
+                      ? 'border-slate-300 bg-slate-100 text-slate-700'
+                      : restoreJob.status === 'completed'
+                        ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                        : 'border-purple-200 bg-purple-50 text-purple-900'
               }`}
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  {(restoreJob.status === 'queued' || restoreJob.status === 'running') && (
+                  {(restoreJob.status === 'queued' || restoreJob.status === 'running' || restoreJob.status === 'awaiting_action') && (
                     <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
                   )}
                   {restoreJob.status === 'completed' && <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />}
@@ -1379,7 +1381,7 @@ export function InstanceDetail({
                       View Details
                     </button>
                   )}
-                  {(restoreJob.status === 'queued' || restoreJob.status === 'running') && (
+                  {(restoreJob.status === 'queued' || restoreJob.status === 'running' || restoreJob.status === 'awaiting_action') && (
                     <button
                       type="button"
                       onClick={async () => {

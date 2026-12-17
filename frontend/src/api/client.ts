@@ -436,6 +436,11 @@ export const api = {
   getBackupJob: (id: string) => request<BackupJob>(`/api/backup-jobs/${encodeURIComponent(id)}`),
   cancelBackupJob: (id: string) =>
     request<BackupJob>(`/api/backup-jobs/${encodeURIComponent(id)}/cancel`, { method: 'POST' }),
+  resolveBackupJobMismatch: (id: string, action: 'convert' | 'upgrade', confirmInstanceName = '') =>
+    request<BackupJob>(`/api/backup-jobs/${encodeURIComponent(id)}/resolve-mismatch`, {
+      method: 'POST',
+      body: JSON.stringify({ action, confirmInstanceName }),
+    }),
   clearBackupJobs: () => request<{ ok: boolean }>('/api/backup-jobs', { method: 'DELETE' }),
   downloadBackupUrl: (id: string) => `/api/backups/${id}/download?token=${encodeURIComponent(getToken() || '')}`,
   restoreBackup: (

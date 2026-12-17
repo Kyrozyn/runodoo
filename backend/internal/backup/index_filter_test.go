@@ -100,3 +100,21 @@ CREATE UNIQUE INDEX res_partner_uniq_idx ON public.res_partner USING btree (id);
 		t.Fatalf("unexpected filtered TOC (all):\n%s", filteredAll)
 	}
 }
+
+func TestSuggestTargetPGImage(t *testing.T) {
+	cases := []struct {
+		ver  string
+		cur  string
+		want string
+	}{
+		{"1.16", "postgres:16-alpine", "postgres:17-alpine"},
+		{"1.17", "postgres:16-alpine", "postgres:18-alpine"},
+		{"1.16", "postgres:17-alpine", "postgres:18-alpine"},
+		{"", "postgres:16-alpine", "postgres:17-alpine"},
+	}
+	for _, tc := range cases {
+		if got := suggestTargetPGImage(tc.ver, tc.cur); got != tc.want {
+			t.Fatalf("suggestTargetPGImage(%q, %q) = %q, want %q", tc.ver, tc.cur, got, tc.want)
+		}
+	}
+}

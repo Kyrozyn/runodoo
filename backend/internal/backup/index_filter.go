@@ -3,14 +3,16 @@ package backup
 import (
 	"bufio"
 	"io"
+	"strconv"
 	"strings"
 )
 
 // RestoreOptions controls optional behaviors during database restore.
 type RestoreOptions struct {
 	Neutralize        bool
-	SkipIndexes       bool // skip non-unique CREATE INDEX
-	SkipUniqueIndexes bool // skip CREATE UNIQUE INDEX (implies SkipIndexes)
+	SkipIndexes       bool   // skip non-unique CREATE INDEX
+	SkipUniqueIndexes bool   // skip CREATE UNIQUE INDEX (implies SkipIndexes)
+	MismatchAction    string // "", "convert", "upgrade"
 }
 
 func (o RestoreOptions) normalize() RestoreOptions {
@@ -166,4 +168,18 @@ func filterPGRestoreTOC(toc string, uniqueNames map[string]bool, skipRegular, sk
 		out.WriteByte('\n')
 	}
 	return out.String(), skipped
+}
+
+// suggestTargetPGImage recommends a PostgreSQL Alpine image for a newer dump format
+// or when the current container image is already on PG 17+.
+func suggestTargetPGImage(archiveVer, currentImage string) string {
+	var major, minor int
+	if parts := strings.Split(strings.TrimSpace(archiveVer), "."); len(parts) == 2 {
+		major, _ = strconv.Atoi(parts[0])
+		minor, _ = strconv.Atoi(parts[1])
+	}
+	if major > 1 || (major == 1 && minor >= 17) || strings.Contains(currentImage, ":17") {
+		return "postgres:18-alpine"
+	}
+	return "postgres:17-alpine"
 }
