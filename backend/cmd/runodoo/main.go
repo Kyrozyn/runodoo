@@ -16,6 +16,7 @@ import (
 	"github.com/runodoo/runodoo/internal/config"
 	"github.com/runodoo/runodoo/internal/database"
 	"github.com/runodoo/runodoo/internal/docker"
+	"github.com/runodoo/runodoo/internal/mdns"
 	"github.com/runodoo/runodoo/internal/models"
 	"github.com/runodoo/runodoo/internal/monitoring"
 	"github.com/runodoo/runodoo/internal/odoo"
@@ -35,6 +36,15 @@ func main() {
 		defer cancel()
 		if err := docker.RunRecreateHelper(ctx, dc, rawSpec); err != nil {
 			log.Fatalf("recreate helper failed: %v", err)
+		}
+		return
+	}
+
+	if hostsFile := os.Getenv("RUNODOO_MDNS_HOSTS"); hostsFile != "" {
+		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+		defer stop()
+		if err := mdns.Run(ctx, hostsFile); err != nil {
+			log.Fatalf("mdns responder failed: %v", err)
 		}
 		return
 	}

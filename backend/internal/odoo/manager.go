@@ -159,8 +159,14 @@ func (m *Manager) CreateInstance(ctx context.Context, req CreateInstanceRequest)
 		res = *req.Resources
 	}
 
+	if req.UseRootSubdomain && proxy.IsLocalDomain(m.store.Get().Settings.RootDomain) {
+		return nil, fmt.Errorf("root subdomain cannot be used with .local mDNS domains; add a single-label custom domain (e.g. myapp.local) instead")
+	}
 	var domains []models.DomainConfig
 	if d := normalizeDomain(req.CustomDomain); d != "" {
+		if err := proxy.ValidateDomain(d); err != nil {
+			return nil, err
+		}
 		domains = append(domains, models.DomainConfig{Domain: d})
 	}
 
@@ -333,15 +339,15 @@ func (m *Manager) UpdateInstance(ctx context.Context, idOrName string, req Updat
 					inst.HTTPPort = *req.HTTPPort
 				}
 				if req.UseRootSubdomain != nil {
+					if *req.UseRootSubdomain && proxy.IsLocalDomain(s.Settings.RootDomain) {
+						return fmt.Errorf("root subdomain cannot be used with .local mDNS domains; add a single-label custom domain (e.g. myapp.local) instead")
+					}
 					inst.UseRootSubdomain = *req.UseRootSubdomain
 				}
 				if req.Domains != nil {
-					cleaned := make([]models.DomainConfig, 0, len(req.Domains))
-					for _, d := range req.Domains {
-						if host := normalizeDomain(d.Domain); host != "" {
-							d.Domain = host
-							cleaned = append(cleaned, d)
-						}
+					cleaned, err := proxy.ValidateDomains(req.Domains)
+					if err != nil {
+						return err
 					}
 					inst.Domains = cleaned
 				}

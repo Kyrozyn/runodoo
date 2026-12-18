@@ -36,9 +36,12 @@ func (m *Manager) EnsureNginx(ctx context.Context) error {
 		return err
 	}
 	if started {
-		return nil
+		return m.SyncMDNS(ctx)
 	}
-	return m.ReloadNginx(ctx)
+	if err := m.ReloadNginx(ctx); err != nil {
+		return err
+	}
+	return m.SyncMDNS(ctx)
 }
 
 // SyncAll regenerates Nginx configs for the panel and all Odoo instances,
@@ -54,10 +57,13 @@ func (m *Manager) SyncAll(ctx context.Context) error {
 			return err
 		}
 		if started {
-			return nil
+			return m.SyncMDNS(ctx)
 		}
 	}
-	return m.ReloadNginx(ctx)
+	if err := m.ReloadNginx(ctx); err != nil {
+		return err
+	}
+	return m.SyncMDNS(ctx)
 }
 
 func (m *Manager) ensureNginxContainer(ctx context.Context) (bool, error) {
@@ -164,7 +170,7 @@ func (m *Manager) writeConfigsWithFlag() (bool, error) {
 	// 3. Per-instance Odoo vhosts
 	for _, inst := range st.Instances {
 		var domains []models.DomainConfig
-		if inst.UseRootSubdomain && st.Settings.RootDomain != "" {
+		if inst.UseRootSubdomain && st.Settings.RootDomain != "" && !IsLocalDomain(st.Settings.RootDomain) {
 			domains = append(domains, models.DomainConfig{
 				Domain:     inst.Name + "." + st.Settings.RootDomain,
 				HasSSL:     inst.RootSubdomainSSL,
@@ -200,7 +206,7 @@ func (m *Manager) writeConfigsWithFlag() (bool, error) {
 			continue
 		}
 		var gDomains []models.DomainConfig
-		if inst.Monitoring.UseRootSubdomain && st.Settings.RootDomain != "" {
+		if inst.Monitoring.UseRootSubdomain && st.Settings.RootDomain != "" && !IsLocalDomain(st.Settings.RootDomain) {
 			gDomains = append(gDomains, models.DomainConfig{
 				Domain:     "grafana." + inst.Name + "." + NormalizeDomain(st.Settings.RootDomain),
 				HasSSL:     inst.Monitoring.RootSubdomainSSL,
@@ -234,7 +240,7 @@ func (m *Manager) writeConfigsWithFlag() (bool, error) {
 	// 5. Shared pgAdmin vhost (for instances using Shared PostgreSQL)
 	if st.SharedPGAdmin.Installed {
 		var spDomains []models.DomainConfig
-		if st.SharedPGAdmin.UseRootSubdomain && st.Settings.RootDomain != "" {
+		if st.SharedPGAdmin.UseRootSubdomain && st.Settings.RootDomain != "" && !IsLocalDomain(st.Settings.RootDomain) {
 			spDomains = append(spDomains, models.DomainConfig{
 				Domain:     "pgadmin." + NormalizeDomain(st.Settings.RootDomain),
 				HasSSL:     st.SharedPGAdmin.RootSubdomainSSL,
@@ -268,7 +274,7 @@ func (m *Manager) writeConfigsWithFlag() (bool, error) {
 			continue
 		}
 		var pDomains []models.DomainConfig
-		if inst.PGAdmin.UseRootSubdomain && st.Settings.RootDomain != "" {
+		if inst.PGAdmin.UseRootSubdomain && st.Settings.RootDomain != "" && !IsLocalDomain(st.Settings.RootDomain) {
 			pDomains = append(pDomains, models.DomainConfig{
 				Domain:     "pgadmin." + inst.Name + "." + NormalizeDomain(st.Settings.RootDomain),
 				HasSSL:     inst.PGAdmin.RootSubdomainSSL,
@@ -320,9 +326,12 @@ func (m *Manager) ReloadNginx(ctx context.Context) error {
 
 // IssueSSL runs Certbot via webroot to obtain a Let's Encrypt certificate for the given domain.
 func (m *Manager) IssueSSL(ctx context.Context, domain, email string) (string, error) {
-	domain = strings.TrimSpace(strings.ToLower(domain))
+	domain = NormalizeDomain(domain)
 	if domain == "" {
 		return "", fmt.Errorf("domain is required")
+	}
+	if IsLocalDomain(domain) {
+		return "", fmt.Errorf("SSL via Let's Encrypt is not supported for .local mDNS domains (use HTTP only)")
 	}
 	if email == "" {
 		st := m.store.Get()
@@ -445,6 +454,10 @@ func isSafeHostname(domain string) bool {
 
 func (m *Manager) renderPanelVhost(domain string, hasSSL, forceHTTPS bool, proxyToken string) string {
 	useSSL := m.CertExists(domain)
+	if IsLocalDomain(domain) {
+		useSSL = false
+		forceHTTPS = false
+	}
 	upstream := fmt.Sprintf("runodoo:%s", m.cfg.Port)
 
 	var sb strings.Builder
@@ -532,7 +545,7 @@ func (m *Manager) renderGrafanaVhost(grafanaContainer string, d models.DomainCon
 
 func (m *Manager) renderServiceVhost(upstream, varName string, d models.DomainConfig) string {
 	domain := NormalizeDomain(d.Domain)
-	useSSL := d.HasSSL && m.CertExists(domain)
+	useSSL := d.HasSSL && !IsLocalDomain(domain) && m.CertExists(domain)
 
 	var sb strings.Builder
 	sb.WriteString(fmt.Sprintf(`server {
@@ -613,7 +626,7 @@ func (m *Manager) renderOdooVhost(containerName string, d models.DomainConfig) s
 	if idx := strings.IndexByte(domain, '/'); idx != -1 {
 		domain = domain[:idx]
 	}
-	useSSL := d.HasSSL && m.CertExists(domain)
+	useSSL := d.HasSSL && !IsLocalDomain(domain) && m.CertExists(domain)
 
 	odooLocations := fmt.Sprintf(`    resolver 127.0.0.11 valid=10s ipv6=off;
     set $odoo_http http://%s:8069;

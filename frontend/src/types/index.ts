@@ -263,6 +263,9 @@ export interface PanelSettings {
   disableDirectPort: boolean
   letsEncryptEmail: string
   panelPort?: string
+  mdnsEnabled?: boolean
+  mdnsRunning?: boolean
+  mdnsHosts?: string[]
   passwordChanged: boolean
   tokenVersion?: number
   totpEnabled: boolean

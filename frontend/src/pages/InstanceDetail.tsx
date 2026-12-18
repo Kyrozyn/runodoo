@@ -1057,9 +1057,13 @@ export function InstanceDetail({
                     ? <>Automatically routes <code className="bg-slate-100 px-1 rounded">{rootSubdomain}</code> to this Odoo container via Nginx.</>
                     : 'Automatically routes <instance>.<rootDomain> to this Odoo container via Nginx once Root Domain is configured in Settings.'}
                 </p>
-                {!rootDomain && (
+                {!rootDomain ? (
                   <p className="text-xs text-amber-700">
                     Root Domain belum dikonfigurasi di menu Settings.
+                  </p>
+                ) : rootDomain.trim().toLowerCase().endsWith('.local') && (
+                  <p className="text-xs text-amber-700">
+                    Root subdomain tidak tersedia untuk domain .local. Tambahkan custom domain 1 label (contoh: myapp.local) di bawah.
                   </p>
                 )}
                 {inst.useRootSubdomain && rootSubdomain && (() => {
@@ -1101,7 +1105,7 @@ export function InstanceDetail({
                 )}
                 <button
                   type="button"
-                  disabled={busy}
+                  disabled={busy || (rootDomain.trim().toLowerCase().endsWith('.local') && !inst.useRootSubdomain)}
                   onClick={() => handleToggleRootSubdomain(!inst.useRootSubdomain)}
                   className={`inline-flex items-center gap-1.5 rounded-lg border px-3.5 py-2 text-xs font-semibold disabled:opacity-60 cursor-pointer ${
                     inst.useRootSubdomain
@@ -1178,12 +1182,13 @@ export function InstanceDetail({
                   </div>
                   <div className="flex items-center gap-2">
                     <button
-                      disabled={busy}
+                      disabled={busy || cleanHost.endsWith('.local')}
+                      title={cleanHost.endsWith('.local') ? 'SSL tidak didukung untuk domain .local (HTTP saja)' : undefined}
                       onClick={() => handleIssueSsl(cleanHost)}
                       className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-xs font-medium text-emerald-700 hover:bg-emerald-100 disabled:opacity-60 cursor-pointer"
                     >
                       {busyAction === `ssl:${cleanHost}` && <Loader2 className="h-3 w-3 animate-spin" />}
-                      {busyAction === `ssl:${cleanHost}` ? 'Issuing SSL...' : d.hasSsl ? 'Renew SSL' : 'Enable HTTPS (Certbot)'}
+                      {busyAction === `ssl:${cleanHost}` ? 'Issuing SSL...' : cleanHost.endsWith('.local') ? 'HTTP (.local)' : d.hasSsl ? 'Renew SSL' : 'Enable HTTPS (Certbot)'}
                     </button>
                     <button
                       disabled={busy}

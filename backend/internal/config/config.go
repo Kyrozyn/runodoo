@@ -13,6 +13,7 @@ type Config struct {
 	DockerSocket    string
 	DockerNetwork   string
 	NginxContainer  string
+	MDNSContainer   string
 	SharedPGName    string
 	StaticDir       string
 	DefaultPassword string
@@ -30,6 +31,7 @@ func Load() *Config {
 		DockerSocket:    getEnv("DOCKER_SOCKET", "/var/run/docker.sock"),
 		DockerNetwork:   getEnv("RUNODOO_NETWORK", "runodoo-net"),
 		NginxContainer:  getEnv("RUNODOO_NGINX_CONTAINER", "runodoo-nginx"),
+		MDNSContainer:   getEnv("RUNODOO_MDNS_CONTAINER", "runodoo-mdns"),
 		SharedPGName:    getEnv("RUNODOO_SHARED_PG_CONTAINER", "runodoo-postgres-shared"),
 		StaticDir:       getEnv("RUNODOO_STATIC_DIR", "./static"),
 		DefaultPassword: getEnv("RUNODOO_DEFAULT_PASSWORD", "runodoo123"),
@@ -92,6 +94,14 @@ func (c *Config) HostMonitoringDir() string {
 	return filepath.Join(c.HostDataDir, "monitoring")
 }
 
+func (c *Config) MDNSDir() string {
+	return filepath.Join(c.DataDir, "mdns")
+}
+
+func (c *Config) HostMDNSDir() string {
+	return filepath.Join(c.HostDataDir, "mdns")
+}
+
 // EnsureDirs creates all required runtime directories.
 func (c *Config) EnsureDirs() error {
 	dirs := []string{
@@ -102,6 +112,7 @@ func (c *Config) EnsureDirs() error {
 		c.NginxConfDir(),
 		c.CertbotWebroot(),
 		c.CertbotConfDir(),
+		c.MDNSDir(),
 		filepath.Join(c.DataDir, "postgres-shared"),
 	}
 	for _, d := range dirs {

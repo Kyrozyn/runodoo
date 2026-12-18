@@ -395,13 +395,20 @@ func (m *Manager) InstallWithLog(ctx context.Context, inst models.OdooInstance, 
 		port = m.nextPGAdminPort()
 	}
 
+	if req.UseRootSubdomain && proxy.IsLocalDomain(m.store.Get().Settings.RootDomain) {
+		return PGAdminStatus{}, fmt.Errorf("root subdomain cannot be used with .local mDNS domains; add a single-label custom domain (e.g. pgadmin.local) instead")
+	}
+	cleanedDomains, err := proxy.ValidateDomains(req.Domains)
+	if err != nil {
+		return PGAdminStatus{}, err
+	}
 	cfg := models.PGAdminConfig{
 		Installed:        true,
 		ContainerName:    containerNameFor(inst),
 		ExposePort:       req.ExposePort,
 		HTTPPort:         port,
 		UseRootSubdomain: req.UseRootSubdomain,
-		Domains:          req.Domains,
+		Domains:          cleanedDomains,
 		Email:            email,
 		Password:         password,
 	}
@@ -433,6 +440,9 @@ func (m *Manager) UpdateConfig(ctx context.Context, inst models.OdooInstance, re
 		needRecreate = true
 	}
 	if req.UseRootSubdomain != nil {
+		if *req.UseRootSubdomain && proxy.IsLocalDomain(m.store.Get().Settings.RootDomain) {
+			return PGAdminStatus{}, fmt.Errorf("root subdomain cannot be used with .local mDNS domains; add a single-label custom domain (e.g. pgadmin.local) instead")
+		}
 		cfg.UseRootSubdomain = *req.UseRootSubdomain
 	}
 	if req.RootSubdomainSSL != nil {
@@ -442,7 +452,11 @@ func (m *Manager) UpdateConfig(ctx context.Context, inst models.OdooInstance, re
 		cfg.RootSubdomainForceHTTPS = *req.RootSubdomainForceHTTPS
 	}
 	if req.Domains != nil {
-		cfg.Domains = *req.Domains
+		cleanedDomains, err := proxy.ValidateDomains(*req.Domains)
+		if err != nil {
+			return PGAdminStatus{}, err
+		}
+		cfg.Domains = cleanedDomains
 	}
 
 	if cfg.Installed && needRecreate {

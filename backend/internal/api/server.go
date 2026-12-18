@@ -449,6 +449,8 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 	} else {
 		settings.PanelHasSSL = false
 	}
+	settings.MDNSHosts = s.proxy.CollectMDNSHosts()
+	settings.MDNSRunning = s.proxy.IsMDNSRunning(r.Context())
 	writeJSON(w, http.StatusOK, settings)
 }
 
@@ -459,6 +461,7 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		LetsEncryptEmail      *string `json:"letsEncryptEmail"`
 		PanelForceHTTPS       *bool   `json:"panelForceHttps"`
 		DisableDirectPort     *bool   `json:"disableDirectPort"`
+		MDNSEnabled           *bool   `json:"mdnsEnabled"`
 		LoginRateLimitEnabled *bool   `json:"loginRateLimitEnabled"`
 		LoginMaxAttempts      *int    `json:"loginMaxAttempts"`
 		LoginLockoutMinutes   *int    `json:"loginLockoutMinutes"`
@@ -472,7 +475,11 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	var updated models.PanelSettings
 	err := s.store.Update(func(st *models.State) error {
 		if body.RootDomain != nil {
-			st.Settings.RootDomain = proxy.NormalizeDomain(*body.RootDomain)
+			normRoot := proxy.NormalizeDomain(*body.RootDomain)
+			if err := proxy.ValidateDomain(normRoot); err != nil {
+				return err
+			}
+			st.Settings.RootDomain = normRoot
 		}
 		if body.PanelSubdomain != nil {
 			sub := strings.Trim(strings.TrimSpace(strings.ToLower(*body.PanelSubdomain)), ".")
@@ -489,6 +496,9 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		if body.DisableDirectPort != nil {
 			st.Settings.DisableDirectPort = *body.DisableDirectPort
+		}
+		if body.MDNSEnabled != nil {
+			st.Settings.MDNSEnabled = *body.MDNSEnabled
 		}
 		if body.LoginRateLimitEnabled != nil {
 			st.Settings.LoginRateLimitEnabled = *body.LoginRateLimitEnabled
@@ -507,8 +517,14 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 			st.Settings.DisableDirectPort = false
 			st.Settings.PanelHasSSL = false
 		} else {
-			panelDomain := proxy.PanelDomain(st.Settings.RootDomain, st.Settings.PanelSubdomain)
-			st.Settings.PanelHasSSL = s.proxy.CertExists(panelDomain)
+			if proxy.IsLocalDomain(st.Settings.RootDomain) {
+				st.Settings.PanelSubdomain = "@"
+				st.Settings.PanelForceHTTPS = false
+				st.Settings.PanelHasSSL = false
+			} else {
+				panelDomain := proxy.PanelDomain(st.Settings.RootDomain, st.Settings.PanelSubdomain)
+				st.Settings.PanelHasSSL = s.proxy.CertExists(panelDomain)
+			}
 		}
 
 		updated = st.Settings
@@ -535,6 +551,8 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "settings updated, but failed to reload Nginx: "+syncErr.Error())
 		return
 	}
+	updated.MDNSHosts = s.proxy.CollectMDNSHosts()
+	updated.MDNSRunning = s.proxy.IsMDNSRunning(r.Context())
 	writeJSON(w, http.StatusOK, updated)
 }
 

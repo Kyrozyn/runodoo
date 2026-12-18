@@ -246,7 +246,10 @@ type PanelSettings struct {
 	PanelForceHTTPS       bool   `json:"panelForceHttps"`
 	DisableDirectPort     bool   `json:"disableDirectPort"`
 	LetsEncryptEmail      string `json:"letsEncryptEmail"`
-	PanelPort             string `json:"panelPort,omitempty"`
+	PanelPort             string   `json:"panelPort,omitempty"`
+	MDNSEnabled           bool     `json:"mdnsEnabled"`
+	MDNSRunning           bool     `json:"mdnsRunning,omitempty"`
+	MDNSHosts             []string `json:"mdnsHosts,omitempty"`
 	PasswordHash          string `json:"-"` // never exposed in API JSON
 	PasswordChanged       bool   `json:"passwordChanged"`
 	JWTSecret             string `json:"-"`

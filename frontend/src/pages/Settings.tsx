@@ -20,6 +20,7 @@ export function Settings({ notify }: { notify: (msg: string, type?: 'success' | 
   const [email, setEmail] = useState('')
   const [forceHttps, setForceHttps] = useState(false)
   const [disableDirectPort, setDisableDirectPort] = useState(false)
+  const [mdnsEnabled, setMdnsEnabled] = useState(false)
   const [panelPort, setPanelPort] = useState('3000')
   const [currentPassword, setCurrentPassword] = useState('')
   const [newPassword, setNewPassword] = useState('')
@@ -31,9 +32,17 @@ export function Settings({ notify }: { notify: (msg: string, type?: 'success' | 
   const [disable2faPass, setDisable2faPass] = useState('')
   const [disable2faCode, setDisable2faCode] = useState('')
   const [busyAction, setBusyAction] = useState<
-    'save' | 'ssl' | 'nginx' | 'port' | 'password' | 'security' | '2fa' | 'revoke' | null
+    'save' | 'ssl' | 'nginx' | 'mdns' | 'port' | 'password' | 'security' | '2fa' | 'revoke' | null
   >(null)
   const busy = busyAction !== null
+  const isLocalRoot = rootDomain
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\//, '')
+    .split('/')[0]
+    .split(':')[0]
+    .replace(/^\.+|\.+$/g, '')
+    .endsWith('.local')
 
   const load = async () => {
     try {
@@ -44,6 +53,7 @@ export function Settings({ notify }: { notify: (msg: string, type?: 'success' | 
       setEmail(s.letsEncryptEmail || '')
       setForceHttps(s.panelForceHttps || false)
       setDisableDirectPort(s.disableDirectPort || false)
+      setMdnsEnabled(s.mdnsEnabled || false)
       setPanelPort(s.panelPort || '3000')
       setRateLimitEnabled(s.loginRateLimitEnabled || false)
       setMaxAttempts(String(s.loginMaxAttempts || 5))
@@ -82,10 +92,11 @@ export function Settings({ notify }: { notify: (msg: string, type?: 'success' | 
     try {
       const s = await api.updateSettings({
         rootDomain,
-        panelSubdomain,
+        panelSubdomain: isLocalRoot ? '@' : panelSubdomain,
         letsEncryptEmail: email,
-        panelForceHttps: forceHttps,
+        panelForceHttps: isLocalRoot ? false : forceHttps,
         disableDirectPort: rootDomain.trim() ? disableDirectPort : false,
+        mdnsEnabled,
       })
       setSettings(s)
       setDisableDirectPort(s.disableDirectPort || false)
@@ -342,11 +353,17 @@ export function Settings({ notify }: { notify: (msg: string, type?: 'success' | 
               <label className="mb-1 block text-xs font-medium text-slate-700">Panel Subdomain</label>
               <input
                 type="text"
-                value={panelSubdomain}
+                value={isLocalRoot ? '@' : panelSubdomain}
+                disabled={isLocalRoot}
                 onChange={(e) => setPanelSubdomain(e.target.value)}
                 placeholder="panel (or @ for root)"
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-100 disabled:text-slate-500"
               />
+              {isLocalRoot && (
+                <p className="mt-1 text-[11px] text-amber-700">
+                  Domain .local wajib 1 label tanpa subdomain (contoh: panel.local).
+                </p>
+              )}
             </div>
           </div>
 
@@ -363,11 +380,20 @@ export function Settings({ notify }: { notify: (msg: string, type?: 'success' | 
 
           <div className="space-y-2">
             <div>
-              <label className="inline-flex items-center gap-2 text-sm text-slate-700 cursor-pointer">
-                <input type="checkbox" checked={forceHttps} onChange={(e) => setForceHttps(e.target.checked)} />
+              <label className={`inline-flex items-center gap-2 text-sm ${isLocalRoot ? 'text-slate-400 cursor-not-allowed' : 'text-slate-700 cursor-pointer'}`}>
+                <input
+                  type="checkbox"
+                  checked={isLocalRoot ? false : forceHttps}
+                  disabled={isLocalRoot}
+                  onChange={(e) => setForceHttps(e.target.checked)}
+                />
                 Force HTTPS redirect on Panel Domain
               </label>
-              {!settings?.panelHasSsl && (
+              {isLocalRoot ? (
+                <p className="ml-6 mt-0.5 text-xs text-amber-700">
+                  SSL Let's Encrypt tidak didukung untuk domain .local (HTTP saja).
+                </p>
+              ) : !settings?.panelHasSsl && (
                 <p className="ml-6 mt-0.5 text-xs text-slate-500">
                   Requires active SSL (Enable HTTPS via Certbot) or an external HTTPS proxy (e.g. Cloudflare) to redirect HTTP to HTTPS.
                 </p>
@@ -401,7 +427,8 @@ export function Settings({ notify }: { notify: (msg: string, type?: 'success' | 
             </button>
             <button
               type="button"
-              disabled={busy || !rootDomain}
+              disabled={busy || !rootDomain || isLocalRoot}
+              title={isLocalRoot ? "SSL Let's Encrypt tidak didukung untuk domain .local (HTTP saja)." : undefined}
               onClick={handleEnableSsl}
               className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50 px-4 py-2 text-sm font-medium text-emerald-700 hover:bg-emerald-100 disabled:opacity-50 cursor-pointer"
             >
@@ -429,6 +456,64 @@ export function Settings({ notify }: { notify: (msg: string, type?: 'success' | 
             </button>
           </div>
         </form>
+
+        <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50 p-4 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label className="inline-flex items-center gap-2 text-sm font-medium text-slate-800 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={mdnsEnabled}
+                disabled={busy}
+                onChange={async (e) => {
+                  const next = e.target.checked
+                  setMdnsEnabled(next)
+                  setBusyAction('mdns')
+                  try {
+                    const updated = await api.updateSettings({ mdnsEnabled: next })
+                    setSettings(updated)
+                    setMdnsEnabled(updated.mdnsEnabled || false)
+                    notify(next ? 'mDNS (.local) enabled!' : 'mDNS (.local) disabled.')
+                  } catch (err) {
+                    setMdnsEnabled(!next)
+                    notify(err instanceof Error ? err.message : 'Failed updating mDNS setting', 'error')
+                  } finally {
+                    setBusyAction(null)
+                  }
+                }}
+              />
+              <span>Local Network mDNS (<code>.local</code>)</span>
+            </label>
+            <span
+              className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium border ${
+                settings?.mdnsRunning
+                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                  : 'bg-slate-100 text-slate-600 border-slate-200'
+              }`}
+            >
+              {settings?.mdnsRunning ? 'Running' : 'Stopped'}
+            </span>
+          </div>
+          <p className="text-xs text-slate-500">
+            Menjalankan container <code>runodoo-mdns</code> (<code>network_mode: host</code>) untuk menyiarkan domain{' '}
+            <code>.local</code> 1 label (contoh: <code>panel.local</code>, <code>odoo.local</code>) via HTTP di subnet LAN yang sama.
+          </p>
+          {settings?.mdnsHosts && settings.mdnsHosts.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+              <span className="text-[11px] font-medium text-slate-600">Active hosts:</span>
+              {settings.mdnsHosts.map((h) => (
+                <a
+                  key={h}
+                  href={`http://${h}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 rounded bg-white px-2 py-0.5 font-mono text-[11px] text-indigo-600 border border-slate-200 hover:underline"
+                >
+                  http://{h}
+                </a>
+              ))}
+            </div>
+          )}
+        </div>
           </div>
 
           {/* Panel Port (1 col) */}

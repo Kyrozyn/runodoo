@@ -714,9 +714,10 @@ export function DatabaseManagerTab({
                 {!d.hasSsl && (
                   <button
                     type="button"
-                    disabled={busy !== null}
+                    disabled={busy !== null || d.domain.trim().toLowerCase().endsWith('.local')}
+                    title={d.domain.trim().toLowerCase().endsWith('.local') ? 'SSL tidak didukung untuk domain .local (HTTP saja)' : undefined}
                     onClick={() => handleIssueSSL(d.domain)}
-                    className="rounded border border-slate-300 px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+                    className="rounded border border-slate-300 px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 cursor-pointer"
                   >
                     {busy === `ssl:${d.domain}` ? 'Issuing...' : 'Issue SSL'}
                   </button>

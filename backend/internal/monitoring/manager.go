@@ -297,9 +297,18 @@ func (m *Manager) InstallWithLog(ctx context.Context, inst models.OdooInstance, 
 	if pass == "" {
 		pass = randomSecret(8)
 	}
+	if req.UseRootSubdomain && proxy.IsLocalDomain(m.store.Get().Settings.RootDomain) {
+		return nil, fmt.Errorf("root subdomain cannot be used with .local mDNS domains; add a single-label custom domain (e.g. grafana.local) instead")
+	}
 	domains := req.Domains
 	if domains == nil {
 		domains = []models.DomainConfig{}
+	} else {
+		cleaned, err := proxy.ValidateDomains(domains)
+		if err != nil {
+			return nil, err
+		}
+		domains = cleaned
 	}
 
 	prom, grafana, pgExp, loki := containerNamesFor(inst)
@@ -370,6 +379,17 @@ func (m *Manager) InstallWithLog(ctx context.Context, inst models.OdooInstance, 
 }
 
 func (m *Manager) UpdateConfig(ctx context.Context, inst models.OdooInstance, req UpdateConfigRequest) (*MonitoringStatus, error) {
+	if req.UseRootSubdomain != nil && *req.UseRootSubdomain && proxy.IsLocalDomain(m.store.Get().Settings.RootDomain) {
+		return nil, fmt.Errorf("root subdomain cannot be used with .local mDNS domains; add a single-label custom domain (e.g. grafana.local) instead")
+	}
+	var validatedDomains []models.DomainConfig
+	if req.Domains != nil {
+		var err error
+		validatedDomains, err = proxy.ValidateDomains(*req.Domains)
+		if err != nil {
+			return nil, err
+		}
+	}
 	var recreateGrafana bool
 	updated, err := m.updateInstanceMonitoring(inst.ID, func(mc *models.MonitoringConfig) {
 		if req.ExposePort != nil && *req.ExposePort != mc.ExposePort {
@@ -390,7 +410,7 @@ func (m *Manager) UpdateConfig(ctx context.Context, inst models.OdooInstance, re
 			mc.RootSubdomainForceHTTPS = *req.RootSubdomainForceHTTPS
 		}
 		if req.Domains != nil {
-			mc.Domains = *req.Domains
+			mc.Domains = validatedDomains
 		}
 		if req.AllowAnonymous != nil && *req.AllowAnonymous != mc.AllowAnonymous {
 			mc.AllowAnonymous = *req.AllowAnonymous

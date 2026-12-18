@@ -51,6 +51,7 @@ func New(filePath, defaultPassword, sharedPGContainer string) (*Store, error) {
 			PanelHasSSL:           ps.Settings.PanelHasSSL,
 			PanelForceHTTPS:       ps.Settings.PanelForceHTTPS,
 			DisableDirectPort:     ps.Settings.DisableDirectPort,
+			MDNSEnabled:           ps.Settings.MDNSEnabled,
 			LetsEncryptEmail:      ps.Settings.LetsEncryptEmail,
 			PasswordHash:          ps.Settings.PasswordHash,
 			PasswordChanged:       ps.Settings.PasswordChanged,
@@ -232,6 +233,7 @@ type persistedSettings struct {
 	PanelHasSSL           bool   `json:"panelHasSsl"`
 	PanelForceHTTPS       bool   `json:"panelForceHttps"`
 	DisableDirectPort     bool   `json:"disableDirectPort"`
+	MDNSEnabled           bool   `json:"mdnsEnabled"`
 	LetsEncryptEmail      string `json:"letsEncryptEmail"`
 	PasswordHash          string `json:"passwordHash"`
 	PasswordChanged       bool   `json:"passwordChanged"`
@@ -263,6 +265,7 @@ func (s *Store) saveLocked() error {
 			PanelHasSSL:           s.state.Settings.PanelHasSSL,
 			PanelForceHTTPS:       s.state.Settings.PanelForceHTTPS,
 			DisableDirectPort:     s.state.Settings.DisableDirectPort,
+			MDNSEnabled:           s.state.Settings.MDNSEnabled,
 			LetsEncryptEmail:      s.state.Settings.LetsEncryptEmail,
 			PasswordHash:          s.state.Settings.PasswordHash,
 			PasswordChanged:       s.state.Settings.PasswordChanged,

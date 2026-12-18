@@ -185,6 +185,7 @@ type CreateContainerSpec struct {
 	Binds                []string
 	PortMappings         map[string]string // containerPort/tcp -> hostPort (e.g. "8069/tcp": "8069")
 	Network              string
+	NetworkMode          string // e.g. "host"
 	RestartPolicy        string // "unless-stopped", "no", "always"
 	AutoRemove           bool
 	MemoryLimit          int64 // bytes, optional
@@ -365,6 +366,9 @@ func (c *Client) CreateContainer(ctx context.Context, spec CreateContainerSpec) 
 	if spec.MemoryLimit > 0 {
 		hostConfig["Memory"] = spec.MemoryLimit
 	}
+	if spec.NetworkMode != "" {
+		hostConfig["NetworkMode"] = spec.NetworkMode
+	}
 	if spec.NanoCPUs > 0 {
 		hostConfig["NanoCpus"] = spec.NanoCPUs
 	}
@@ -391,7 +395,7 @@ func (c *Client) CreateContainer(ctx context.Context, spec CreateContainerSpec) 
 	if len(spec.Cmd) > 0 {
 		body["Cmd"] = spec.Cmd
 	}
-	if spec.Network != "" {
+	if spec.Network != "" && spec.NetworkMode == "" {
 		body["NetworkingConfig"] = map[string]any{
 			"EndpointsConfig": map[string]any{
 				spec.Network: map[string]any{},

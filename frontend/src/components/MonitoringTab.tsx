@@ -713,9 +713,10 @@ export function MonitoringTab({
                   ) : (
                     <button
                       type="button"
-                      disabled={!!busy}
+                      disabled={!!busy || d.domain.trim().toLowerCase().endsWith('.local')}
+                      title={d.domain.trim().toLowerCase().endsWith('.local') ? 'SSL tidak didukung untuk domain .local (HTTP saja)' : undefined}
                       onClick={() => handleIssueSSL(d.domain)}
-                      className="rounded border border-[#714B67] px-2 py-0.5 text-[#714B67] hover:bg-purple-50 cursor-pointer"
+                      className="rounded border border-[#714B67] px-2 py-0.5 text-[#714B67] hover:bg-purple-50 disabled:opacity-50 cursor-pointer"
                     >
                       {busy === `ssl:${d.domain}` ? 'Issuing...' : 'Issue SSL'}
                     </button>
