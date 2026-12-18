@@ -60,6 +60,8 @@ export function InstanceDetail({
   const [dbs, setDbs] = useState<DatabaseInfo[]>([])
   const [allAddons, setAllAddons] = useState<AddonRepo[]>([])
   const [logs, setLogs] = useState('')
+  const [logAutoRefresh, setLogAutoRefresh] = useState(true)
+  const logPreRef = useRef<HTMLPreElement | null>(null)
   const [confRows, setConfRows] = useState<{ key: string; value: string }[]>([])
   const [bulkConfMode, setBulkConfMode] = useState(false)
   const [bulkConfText, setBulkConfText] = useState('')
@@ -195,6 +197,22 @@ export function InstanceDetail({
     5000,
     inst?.status === 'running'
   )
+
+  useAutoRefresh(
+    async () => {
+      if (!inst?.id) return
+      const r = await api.instanceLogs(inst.id, 300)
+      setLogs(r.logs)
+    },
+    2000,
+    tab === 'logs' && logAutoRefresh && !!inst?.id
+  )
+
+  useEffect(() => {
+    if (tab === 'logs' && logAutoRefresh && logPreRef.current) {
+      logPreRef.current.scrollTop = logPreRef.current.scrollHeight
+    }
+  }, [logs, tab, logAutoRefresh])
 
   useEffect(() => {
     if (!deploy || deploy.status !== 'deploying') return
@@ -2417,16 +2435,30 @@ export function InstanceDetail({
 
       {tab === 'logs' && (
         <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-3">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-sm font-semibold text-slate-900">Container Logs (last 300 lines)</h3>
-            <button
-              onClick={() => api.instanceLogs(inst.id, 300).then((r) => setLogs(r.logs))}
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
-            >
-              <RefreshCw className="h-3.5 w-3.5" /> Refresh Logs
-            </button>
+            <div className="flex items-center gap-3">
+              <label className="inline-flex items-center gap-2 text-xs text-slate-600 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={logAutoRefresh}
+                  onChange={(e) => setLogAutoRefresh(e.target.checked)}
+                />
+                <span>Auto-refresh (2s)</span>
+              </label>
+              <button
+                type="button"
+                onClick={() => api.instanceLogs(inst.id, 300).then((r) => setLogs(r.logs)).catch((e) => setLogs(e.message))}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                <RefreshCw className="h-3.5 w-3.5" /> Refresh Logs
+              </button>
+            </div>
           </div>
-          <pre className="max-h-[520px] overflow-auto rounded-lg bg-slate-950 p-4 font-mono text-xs text-emerald-300 whitespace-pre-wrap">
+          <pre
+            ref={logPreRef}
+            className="max-h-[520px] overflow-auto rounded-lg bg-slate-950 p-4 font-mono text-xs text-emerald-300 whitespace-pre-wrap"
+          >
             {logs || 'No logs available.'}
           </pre>
         </div>
