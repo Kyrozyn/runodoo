@@ -1,7 +1,8 @@
-import React, { useEffect, useState } from 'react'
-import { Copy, ExternalLink, Globe, Info, KeyRound, Loader2, Lock, Network, RefreshCw, ShieldAlert, ShieldCheck } from 'lucide-react'
+import React, { useEffect, useRef, useState } from 'react'
+import { Copy, ExternalLink, Globe, Info, KeyRound, Loader2, Lock, Network, Play, RefreshCw, ShieldAlert, ShieldCheck, Square, Terminal } from 'lucide-react'
 import { api, clearToken, setToken } from '../api/client'
-import type { PanelSettings } from '../types'
+import { useAutoRefresh } from '../hooks/useAutoRefresh'
+import type { MDNSStatus, PanelSettings } from '../types'
 import { copyToClipboard } from '../utils/clipboard'
 
 function computePanelDomain(root: string, sub: string): string {
@@ -21,6 +22,11 @@ export function Settings({ notify }: { notify: (msg: string, type?: 'success' | 
   const [forceHttps, setForceHttps] = useState(false)
   const [disableDirectPort, setDisableDirectPort] = useState(false)
   const [mdnsEnabled, setMdnsEnabled] = useState(false)
+  const [mdnsStatus, setMdnsStatus] = useState<MDNSStatus | null>(null)
+  const [showMdnsLogs, setShowMdnsLogs] = useState(false)
+  const [mdnsLogs, setMdnsLogs] = useState('')
+  const [mdnsLogAutoRefresh, setMdnsLogAutoRefresh] = useState(true)
+  const mdnsLogPreRef = useRef<HTMLPreElement | null>(null)
   const [panelPort, setPanelPort] = useState('3000')
   const [currentPassword, setCurrentPassword] = useState('')
   const [newPassword, setNewPassword] = useState('')
@@ -58,6 +64,7 @@ export function Settings({ notify }: { notify: (msg: string, type?: 'success' | 
       setRateLimitEnabled(s.loginRateLimitEnabled || false)
       setMaxAttempts(String(s.loginMaxAttempts || 5))
       setLockoutMinutes(String(s.loginLockoutMinutes || 10))
+      api.mdnsStatus().then(setMdnsStatus).catch(() => {})
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Failed loading settings', 'error')
     }
@@ -66,6 +73,53 @@ export function Settings({ notify }: { notify: (msg: string, type?: 'success' | 
   useEffect(() => {
     load()
   }, [])
+
+  useAutoRefresh(
+    async () => {
+      const [l, st] = await Promise.all([api.mdnsLogs(150), api.mdnsStatus()])
+      setMdnsLogs(l.logs)
+      setMdnsStatus(st)
+      setMdnsEnabled(st.enabled)
+    },
+    2000,
+    tab === 'domain' && showMdnsLogs && mdnsLogAutoRefresh
+  )
+
+  useEffect(() => {
+    if (showMdnsLogs && mdnsLogAutoRefresh && mdnsLogPreRef.current) {
+      mdnsLogPreRef.current.scrollTop = mdnsLogPreRef.current.scrollHeight
+    }
+  }, [mdnsLogs, showMdnsLogs, mdnsLogAutoRefresh])
+
+  const runMdnsAction = async (action: 'start' | 'stop' | 'restart' | 'sync') => {
+    setBusyAction('mdns')
+    try {
+      const st = await api.mdnsAction(action)
+      setMdnsStatus(st)
+      setMdnsEnabled(st.enabled)
+      setSettings((prev) =>
+        prev
+          ? { ...prev, mdnsEnabled: st.enabled, mdnsRunning: st.running, mdnsHosts: st.hosts }
+          : prev
+      )
+      const label =
+        action === 'start'
+          ? 'mDNS started!'
+          : action === 'stop'
+          ? 'mDNS stopped.'
+          : action === 'restart'
+          ? 'mDNS restarted!'
+          : 'mDNS hosts synced!'
+      notify(label)
+      if (showMdnsLogs || action === 'start' || action === 'restart') {
+        api.mdnsLogs(150).then((r) => setMdnsLogs(r.logs)).catch(() => {})
+      }
+    } catch (err) {
+      notify(err instanceof Error ? err.message : `Failed to ${action} mDNS`, 'error')
+    } finally {
+      setBusyAction(null)
+    }
+  }
 
   const reloadOrRedirect = (s: PanelSettings) => {
     const targetDomain = computePanelDomain(s.rootDomain, s.panelSubdomain)
@@ -457,60 +511,187 @@ export function Settings({ notify }: { notify: (msg: string, type?: 'success' | 
           </div>
         </form>
 
-        <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50 p-4 space-y-2.5">
+        <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50 p-4 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <label className="inline-flex items-center gap-2 text-sm font-medium text-slate-800 cursor-pointer">
               <input
                 type="checkbox"
                 checked={mdnsEnabled}
                 disabled={busy}
-                onChange={async (e) => {
-                  const next = e.target.checked
-                  setMdnsEnabled(next)
-                  setBusyAction('mdns')
-                  try {
-                    const updated = await api.updateSettings({ mdnsEnabled: next })
-                    setSettings(updated)
-                    setMdnsEnabled(updated.mdnsEnabled || false)
-                    notify(next ? 'mDNS (.local) enabled!' : 'mDNS (.local) disabled.')
-                  } catch (err) {
-                    setMdnsEnabled(!next)
-                    notify(err instanceof Error ? err.message : 'Failed updating mDNS setting', 'error')
-                  } finally {
-                    setBusyAction(null)
-                  }
-                }}
+                onChange={(e) => runMdnsAction(e.target.checked ? 'start' : 'stop')}
               />
               <span>Local Network mDNS (<code>.local</code>)</span>
             </label>
-            <span
-              className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium border ${
-                settings?.mdnsRunning
-                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                  : 'bg-slate-100 text-slate-600 border-slate-200'
-              }`}
-            >
-              {settings?.mdnsRunning ? 'Running' : 'Stopped'}
-            </span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(() => {
+                const isRunning = mdnsStatus ? mdnsStatus.running : !!settings?.mdnsRunning
+                const activeHosts = mdnsStatus ? mdnsStatus.hosts : settings?.mdnsHosts || []
+                if (isRunning && activeHosts.length > 0) {
+                  return (
+                    <span className="inline-flex items-center rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-medium text-emerald-700 border border-emerald-200">
+                      Running
+                    </span>
+                  )
+                }
+                if (isRunning) {
+                  return (
+                    <span className="inline-flex items-center rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-medium text-amber-700 border border-amber-200">
+                      Running (Standby)
+                    </span>
+                  )
+                }
+                if (mdnsStatus?.state === 'restarting') {
+                  return (
+                    <span className="inline-flex items-center rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-medium text-amber-700 border border-amber-200">
+                      Restarting
+                    </span>
+                  )
+                }
+                if (mdnsStatus?.error) {
+                  return (
+                    <span className="inline-flex items-center rounded-full bg-rose-50 px-2.5 py-0.5 text-xs font-medium text-rose-700 border border-rose-200">
+                      Error
+                    </span>
+                  )
+                }
+                return (
+                  <span className="inline-flex items-center rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-600 border border-slate-200">
+                    Stopped
+                  </span>
+                )
+              })()}
+            </div>
           </div>
+
           <p className="text-xs text-slate-500">
             Menjalankan container <code>runodoo-mdns</code> (<code>network_mode: host</code>) untuk menyiarkan domain{' '}
             <code>.local</code> 1 label (contoh: <code>panel.local</code>, <code>odoo.local</code>) via HTTP di subnet LAN yang sama.
           </p>
-          {settings?.mdnsHosts && settings.mdnsHosts.length > 0 && (
-            <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-              <span className="text-[11px] font-medium text-slate-600">Active hosts:</span>
-              {settings.mdnsHosts.map((h) => (
-                <a
-                  key={h}
-                  href={`http://${h}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 rounded bg-white px-2 py-0.5 font-mono text-[11px] text-indigo-600 border border-slate-200 hover:underline"
+
+          <div className="flex flex-wrap items-center gap-2">
+            {!(mdnsStatus ? mdnsStatus.running : !!settings?.mdnsRunning) ? (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => runMdnsAction('start')}
+                className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-700 hover:bg-emerald-100 disabled:opacity-50 cursor-pointer"
+              >
+                {busyAction === 'mdns' ? <Loader2 className="h-3 w-3 animate-spin" /> : <Play className="h-3 w-3" />}
+                Start
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => runMdnsAction('stop')}
+                className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-800 hover:bg-amber-100 disabled:opacity-50 cursor-pointer"
+              >
+                {busyAction === 'mdns' ? <Loader2 className="h-3 w-3 animate-spin" /> : <Square className="h-3 w-3" />}
+                Stop
+              </button>
+            )}
+            {(mdnsEnabled || (mdnsStatus ? mdnsStatus.running : !!settings?.mdnsRunning)) && (
+              <>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => runMdnsAction('restart')}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50 cursor-pointer"
                 >
-                  http://{h}
-                </a>
-              ))}
+                  <RefreshCw className="h-3 w-3" /> Restart
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => runMdnsAction('sync')}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50 cursor-pointer"
+                >
+                  <RefreshCw className="h-3 w-3" /> Sync Hosts
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                const next = !showMdnsLogs
+                setShowMdnsLogs(next)
+                if (next) {
+                  api.mdnsLogs(150).then((r) => setMdnsLogs(r.logs)).catch((e) => setMdnsLogs(e.message))
+                  api.mdnsStatus().then(setMdnsStatus).catch(() => {})
+                }
+              }}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
+            >
+              <Terminal className="h-3 w-3" /> {showMdnsLogs ? 'Hide Logs' : 'Logs'}
+            </button>
+          </div>
+
+          {mdnsStatus?.error && (
+            <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+              {mdnsStatus.error}
+            </div>
+          )}
+
+          {(() => {
+            const isRunning = mdnsStatus ? mdnsStatus.running : !!settings?.mdnsRunning
+            const activeHosts = mdnsStatus ? mdnsStatus.hosts : settings?.mdnsHosts || []
+            if ((mdnsEnabled || isRunning) && activeHosts.length === 0) {
+              return (
+                <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                  Belum ada domain <code>.local</code> yang dikonfigurasi. Tambahkan domain <code>.local</code> (contoh:{' '}
+                  <code>panel.local</code> di Root Domain atau custom domain pada Odoo App) agar mulai disiarkan.
+                </p>
+              )
+            }
+            if (activeHosts.length > 0) {
+              return (
+                <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                  <span className="text-[11px] font-medium text-slate-600">Active hosts:</span>
+                  {activeHosts.map((h) => (
+                    <a
+                      key={h}
+                      href={`http://${h}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 rounded bg-white px-2 py-0.5 font-mono text-[11px] text-indigo-600 border border-slate-200 hover:underline"
+                    >
+                      http://{h}
+                    </a>
+                  ))}
+                </div>
+              )
+            }
+            return null
+          })()}
+
+          {showMdnsLogs && (
+            <div className="space-y-1.5 pt-1">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+                <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={mdnsLogAutoRefresh}
+                    onChange={(e) => setMdnsLogAutoRefresh(e.target.checked)}
+                  />
+                  <span>Auto-refresh (2s)</span>
+                </label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    api.mdnsLogs(150).then((r) => setMdnsLogs(r.logs)).catch((e) => setMdnsLogs(e.message))
+                    api.mdnsStatus().then(setMdnsStatus).catch(() => {})
+                  }}
+                  className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
+                >
+                  <RefreshCw className="h-3 w-3" /> Refresh
+                </button>
+              </div>
+              <pre
+                ref={mdnsLogPreRef}
+                className="max-h-64 overflow-auto rounded-lg bg-slate-950 p-3 font-mono text-[11px] text-emerald-300 whitespace-pre-wrap"
+              >
+                {mdnsLogs || 'No logs yet.'}
+              </pre>
             </div>
           )}
         </div>

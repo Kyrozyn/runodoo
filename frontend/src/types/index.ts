@@ -274,6 +274,15 @@ export interface PanelSettings {
   loginLockoutMinutes: number
 }
 
+export interface MDNSStatus {
+  enabled: boolean
+  running: boolean
+  state: string
+  error?: string
+  containerName: string
+  hosts: string[]
+}
+
 export interface SystemInfo {
   hostname: string
   osPretty: string

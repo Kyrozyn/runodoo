@@ -11,6 +11,7 @@ import type {
   DatabaseInfo,
   DeployProgress,
   DiskBenchmark,
+  MDNSStatus,
   OdooInstance,
   OdooVersionInfo,
   PGAdminConfig,
@@ -258,6 +259,13 @@ export const api = {
     }),
   enablePanelSsl: () => request<{ ok: boolean; domain: string; logs: string }>('/api/settings/enable-ssl', { method: 'POST' }),
   syncProxy: () => request<{ ok: boolean }>('/api/proxy/sync', { method: 'POST' }),
+  mdnsStatus: () => request<MDNSStatus>('/api/mdns/status'),
+  mdnsAction: (action: 'start' | 'stop' | 'restart' | 'sync') =>
+    request<MDNSStatus>('/api/mdns/action', {
+      method: 'POST',
+      body: JSON.stringify({ action }),
+    }),
+  mdnsLogs: (tail = 150) => request<{ logs: string }>(`/api/mdns/logs?tail=${tail}`),
 
   // Instances
   listInstances: () => request<OdooInstance[]>('/api/instances'),

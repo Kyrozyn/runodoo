@@ -104,6 +104,9 @@ func (s *Server) Routes() http.Handler {
 	protected.HandleFunc("POST /api/settings/port", s.handleChangePanelPort)
 	protected.HandleFunc("POST /api/settings/enable-ssl", s.handleEnablePanelSSL)
 	protected.HandleFunc("POST /api/proxy/sync", s.handleProxySync)
+	protected.HandleFunc("GET /api/mdns/status", s.handleMDNSStatus)
+	protected.HandleFunc("POST /api/mdns/action", s.handleMDNSAction)
+	protected.HandleFunc("GET /api/mdns/logs", s.handleMDNSLogs)
 
 	// Odoo Instances
 	protected.HandleFunc("GET /api/instances", s.handleListInstances)
@@ -738,6 +741,44 @@ func (s *Server) handleProxySync(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) handleMDNSStatus(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.proxy.MDNSStatus(r.Context()))
+}
+
+func (s *Server) handleMDNSAction(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Action string `json:"action"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	if err := s.proxy.ControlMDNS(r.Context(), body.Action); err != nil {
+		if strings.Contains(err.Error(), "unsupported mDNS action") {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, s.proxy.MDNSStatus(r.Context()))
+}
+
+func (s *Server) handleMDNSLogs(w http.ResponseWriter, r *http.Request) {
+	tail := 150
+	if raw := r.URL.Query().Get("tail"); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+			tail = n
+		}
+	}
+	logs, err := s.proxy.MDNSLogs(r.Context(), tail)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"logs": logs})
 }
 
 // --- Instances ---

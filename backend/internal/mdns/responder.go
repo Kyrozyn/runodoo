@@ -56,14 +56,18 @@ func Run(ctx context.Context, hostsFile string) error {
 		_ = pc.Close()
 	}()
 
-	joinAllInterfaces(pc)
+	joinAllInterfaces(pc, true)
 
 	var (
 		mu      sync.RWMutex
 		hosts   = loadHostsFile(hostsFile)
 		lastKey = hostsKey(hosts)
 	)
-	log.Printf("runodoo-mdns listening on udp4:%d for %d host(s): %s", mdnsPort, len(hosts), lastKey)
+	displayKey := lastKey
+	if displayKey == "" {
+		displayKey = "(none yet — waiting for .local domains)"
+	}
+	log.Printf("runodoo-mdns listening on udp4:%d for %d host(s): %s", mdnsPort, len(hosts), displayKey)
 
 	if len(hosts) > 0 {
 		go announceAll(ctx, pc, hosts)
@@ -90,13 +94,17 @@ func Run(ctx context.Context, hostsFile string) error {
 					hosts = next
 					lastKey = nextKey
 					mu.Unlock()
-					log.Printf("runodoo-mdns hosts updated (%d): %s", len(next), nextKey)
+					updKey := nextKey
+					if updKey == "" {
+						updKey = "(none yet — waiting for .local domains)"
+					}
+					log.Printf("runodoo-mdns hosts updated (%d): %s", len(next), updKey)
 					if len(next) > 0 {
 						go announceAll(ctx, pc, next)
 					}
 				}
 			case <-joinTicker.C:
-				joinAllInterfaces(pc)
+				joinAllInterfaces(pc, false)
 			}
 		}
 	}()
@@ -171,15 +179,21 @@ func Run(ctx context.Context, hostsFile string) error {
 	}
 }
 
-func joinAllInterfaces(pc net.PacketConn) {
+func joinAllInterfaces(pc net.PacketConn, verbose bool) {
 	addrs := eligibleLANIPs()
-	joined := 0
+	joined := make([]string, 0, len(addrs))
 	for _, a := range addrs {
 		if err := joinMulticastIPv4(pc, a.ip); err == nil {
-			joined++
+			joined = append(joined, a.ip.String())
 		}
 	}
-	_ = joined
+	if verbose {
+		if len(joined) == 0 {
+			log.Printf("runodoo-mdns warning: no eligible LAN IPv4 interfaces found for multicast 224.0.0.251")
+		} else {
+			log.Printf("runodoo-mdns joined multicast 224.0.0.251 on LAN IPv4: %s", strings.Join(joined, ", "))
+		}
+	}
 }
 
 func announceAll(ctx context.Context, pc net.PacketConn, hosts map[string]struct{}) {
@@ -197,6 +211,7 @@ func announceAll(ctx context.Context, pc net.PacketConn, hosts map[string]struct
 	resp := buildAResponse(0, false, records)
 	mcastDst := &net.UDPAddr{IP: net.ParseIP(mdnsGroup).To4(), Port: mdnsPort}
 	_, _ = pc.WriteTo(resp, mcastDst)
+	log.Printf("runodoo-mdns announced %d host(s) -> %s", len(records), ip.String())
 
 	select {
 	case <-ctx.Done():

@@ -141,7 +141,7 @@ func (m *Manager) SyncMDNS(ctx context.Context) error {
 	name := m.cfg.MDNSContainer
 	insp, inspectErr := m.docker.InspectContainer(ctx, name)
 
-	if !st.Settings.MDNSEnabled || len(hosts) == 0 {
+	if !st.Settings.MDNSEnabled {
 		if inspectErr == nil {
 			_ = m.docker.StopContainer(ctx, name, 5)
 			_ = m.docker.RemoveContainer(ctx, name, true)
@@ -175,5 +175,89 @@ func (m *Manager) SyncMDNS(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	return m.docker.StartContainer(ctx, name)
+	if err := m.docker.StartContainer(ctx, name); err != nil {
+		return err
+	}
+	return nil
+}
+
+// MDNSStatusInfo describes the current mDNS sidecar container state and active hosts.
+type MDNSStatusInfo struct {
+	Enabled       bool     `json:"enabled"`
+	Running       bool     `json:"running"`
+	State         string   `json:"state"`
+	Error         string   `json:"error,omitempty"`
+	ContainerName string   `json:"containerName"`
+	Hosts         []string `json:"hosts"`
+}
+
+// MDNSStatus returns the current status of the managed runodoo-mdns sidecar.
+func (m *Manager) MDNSStatus(ctx context.Context) MDNSStatusInfo {
+	st := m.store.Get()
+	hosts := m.CollectMDNSHosts()
+	info := MDNSStatusInfo{
+		Enabled:       st.Settings.MDNSEnabled,
+		State:         "not_created",
+		ContainerName: m.cfg.MDNSContainer,
+		Hosts:         hosts,
+	}
+	insp, err := m.docker.InspectContainer(ctx, m.cfg.MDNSContainer)
+	if err != nil {
+		return info
+	}
+	info.Running = insp.State.Running
+	if insp.State.Status != "" {
+		info.State = insp.State.Status
+	}
+	info.Error = strings.TrimSpace(insp.State.Error)
+	if !insp.State.Running && insp.State.ExitCode != 0 && info.Error == "" {
+		info.Error = fmt.Sprintf("container exited with code %d", insp.State.ExitCode)
+	}
+	return info
+}
+
+// ControlMDNS performs start, stop, restart, or sync on the managed mDNS responder.
+func (m *Manager) ControlMDNS(ctx context.Context, action string) error {
+	switch strings.ToLower(strings.TrimSpace(action)) {
+	case "start", "sync":
+		if err := m.store.Update(func(s *models.State) error {
+			s.Settings.MDNSEnabled = true
+			return nil
+		}); err != nil {
+			return err
+		}
+		return m.SyncMDNS(ctx)
+	case "stop":
+		if err := m.store.Update(func(s *models.State) error {
+			s.Settings.MDNSEnabled = false
+			return nil
+		}); err != nil {
+			return err
+		}
+		return m.SyncMDNS(ctx)
+	case "restart":
+		if err := m.store.Update(func(s *models.State) error {
+			s.Settings.MDNSEnabled = true
+			return nil
+		}); err != nil {
+			return err
+		}
+		if err := m.SyncMDNS(ctx); err != nil {
+			return err
+		}
+		return m.docker.RestartContainer(ctx, m.cfg.MDNSContainer, 5)
+	default:
+		return fmt.Errorf("unsupported mDNS action: %q", action)
+	}
+}
+
+// MDNSLogs returns recent stdout+stderr logs from the managed runodoo-mdns container.
+func (m *Manager) MDNSLogs(ctx context.Context, tail int) (string, error) {
+	if tail <= 0 || tail > 1000 {
+		tail = 150
+	}
+	if _, err := m.docker.InspectContainer(ctx, m.cfg.MDNSContainer); err != nil {
+		return "Container runodoo-mdns belum berjalan. Aktifkan atau klik Start untuk memulai.", nil
+	}
+	return m.docker.ContainerLogs(ctx, m.cfg.MDNSContainer, tail)
 }
