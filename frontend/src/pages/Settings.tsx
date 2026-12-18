@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react'
 import { Copy, ExternalLink, Globe, Info, KeyRound, Loader2, Lock, Network, RefreshCw, ShieldAlert, ShieldCheck } from 'lucide-react'
 import { api, clearToken, setToken } from '../api/client'
 import type { PanelSettings } from '../types'
+import { copyToClipboard } from '../utils/clipboard'
 
 function computePanelDomain(root: string, sub: string): string {
   const cleanRoot = root.trim().toLowerCase().replace(/^https?:\/\//, '').split('/')[0].split(':')[0].replace(/^\.+|\.+$/g, '')
@@ -655,9 +656,9 @@ export function Settings({ notify }: { notify: (msg: string, type?: 'success' | 
                     </code>
                     <button
                       type="button"
-                      onClick={() => {
-                        navigator.clipboard?.writeText(totpSetup.secret)
-                        notify('2FA Secret copied!')
+                      onClick={async () => {
+                        const ok = await copyToClipboard(totpSetup.secret)
+                        notify(ok ? '2FA Secret copied!' : 'Failed to copy 2FA Secret', ok ? 'success' : 'error')
                       }}
                       className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-700 hover:bg-slate-100 cursor-pointer"
                     >

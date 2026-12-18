@@ -37,6 +37,7 @@ import { ContainerTerminal } from '../components/ContainerTerminal'
 import { MonitoringTab } from '../components/MonitoringTab'
 import { DatabaseManagerTab } from '../components/DatabaseManagerTab'
 import { ContainerLimitsCard } from '../components/ContainerLimitsCard'
+import { copyToClipboard } from '../utils/clipboard'
 
 type Tab = 'overview' | 'domains' | 'databases' | 'addons' | 'python' | 'config' | 'limits' | 'monitoring' | 'logs' | 'terminal'
 
@@ -531,21 +532,10 @@ export function InstanceDetail({
   }
 
   const copyText = async (txt: string, label: string) => {
-    try {
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        await navigator.clipboard.writeText(txt)
-      } else {
-        const el = document.createElement('textarea')
-        el.value = txt
-        el.style.position = 'fixed'
-        el.style.opacity = '0'
-        document.body.appendChild(el)
-        el.select()
-        document.execCommand('copy')
-        document.body.removeChild(el)
-      }
+    const ok = await copyToClipboard(txt)
+    if (ok) {
       notify(`${label} copied`)
-    } catch {
+    } else {
       notify(`Failed to copy ${label}`, 'error')
     }
   }

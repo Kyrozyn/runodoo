@@ -20,6 +20,7 @@ import {
 import { api } from '../api/client'
 import type { DomainConfig, OdooInstance, PGAdminStatus, PanelSettings, StackInstallProgress } from '../types'
 import { StatusBadge } from './UI'
+import { copyToClipboard } from '../utils/clipboard'
 
 function resolveServiceUrl(raw: string): string {
   if (!raw) return ''
@@ -547,9 +548,9 @@ export function DatabaseManagerTab({
                 />
                 <button
                   type="button"
-                  onClick={() => {
-                    navigator.clipboard.writeText(accEmail)
-                    notify('Email copied!')
+                  onClick={async () => {
+                    const ok = await copyToClipboard(accEmail)
+                    notify(ok ? 'Email copied!' : 'Failed to copy email', ok ? 'success' : 'error')
                   }}
                   className="rounded-lg border border-slate-300 px-2.5 text-slate-600 hover:bg-slate-50 cursor-pointer"
                 >
@@ -577,9 +578,9 @@ export function DatabaseManagerTab({
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    navigator.clipboard.writeText(accPass)
-                    notify('Password copied!')
+                  onClick={async () => {
+                    const ok = await copyToClipboard(accPass)
+                    notify(ok ? 'Password copied!' : 'Failed to copy password', ok ? 'success' : 'error')
                   }}
                   className="rounded-lg border border-slate-300 px-2.5 text-slate-600 hover:bg-slate-50 cursor-pointer"
                 >

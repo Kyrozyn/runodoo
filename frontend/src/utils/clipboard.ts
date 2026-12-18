@@ -5,7 +5,7 @@
 export async function copyToClipboard(text: string): Promise<boolean> {
   if (!text) return false
   try {
-    if (navigator.clipboard && navigator.clipboard.writeText) {
+    if (window.isSecureContext && navigator.clipboard && navigator.clipboard.writeText) {
       await navigator.clipboard.writeText(text)
       return true
     }
@@ -18,8 +18,8 @@ export async function copyToClipboard(text: string): Promise<boolean> {
     el.value = text
     el.setAttribute('readonly', '')
     el.style.position = 'fixed'
-    el.style.top = '-9999px'
-    el.style.left = '-9999px'
+    el.style.top = '0'
+    el.style.left = '0'
     el.style.opacity = '0'
     document.body.appendChild(el)
     el.focus()
