@@ -326,7 +326,11 @@ export function BackupJobDetail({
                 </div>
                 <div className="mt-1 text-sm font-semibold text-slate-900">
                   {job.totalBytes
-                    ? `${formatBytes(job.processedBytes || 0)} / ${formatBytes(job.totalBytes)}`
+                    ? (job.processedBytes || 0) > job.totalBytes
+                      ? `${formatBytes(job.processedBytes || 0)} (dump: ${formatBytes(job.totalBytes)})`
+                      : `${formatBytes(job.processedBytes || 0)} / ${formatBytes(job.totalBytes)}`
+                    : job.processedBytes
+                    ? formatBytes(job.processedBytes)
                     : '—'}
                 </div>
               </div>

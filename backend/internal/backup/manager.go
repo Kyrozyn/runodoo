@@ -1320,6 +1320,20 @@ func (m *Manager) restoreBackupWithProgress(ctx context.Context, inst models.Odo
 		currentImg := getCurrentDBImage()
 		targetImg := suggestTargetPGImage(archiveVer, currentImg)
 
+		queryTargetDBSize := func() int64 {
+			qCtx, qCancel := context.WithTimeout(ctx, 2*time.Second)
+			defer qCancel()
+			out, code, err := m.docker.Exec(qCtx, inst.DBContainerName, []string{
+				"psql", "-U", pgUser, "-d", "postgres", "-At", "-c",
+				fmt.Sprintf("SELECT COALESCE(pg_database_size('%s'), 0);", strings.ReplaceAll(targetDBName, "'", "''")),
+			}, pgEnv)
+			if err != nil || code != 0 {
+				return 0
+			}
+			n, _ := strconv.ParseInt(strings.TrimSpace(out), 10, 64)
+			return n
+		}
+
 		convertWithNewerPG := func(compatImage, workDir, hostWorkDir, fileName string, totalBytes int64) error {
 			if !m.docker.ImageExists(ctx, compatImage) {
 				setStep("Pulling " + compatImage + " for newer dump compatibility...")
@@ -1328,17 +1342,13 @@ func (m *Manager) restoreBackupWithProgress(ctx context.Context, inst models.Odo
 				}
 			}
 
-			// Count TOC items using compatImage so conversion progress % and ETA can be calculated
-			var compatTotalItems int64
+			// Inspect TOC using compatImage for phase-weighted progress
 			tocLogs, tocExit, _ := m.docker.RunOneShot(ctx, docker.CreateContainerSpec{
 				Name:  "runodoo-pgtoc-" + randomID(),
 				Image: compatImage,
 				Binds: []string{hostWorkDir + ":/work"},
 				Cmd:   []string{"pg_restore", "-l", "/work/" + fileName},
 			})
-			if tocExit == 0 && tocLogs != "" {
-				compatTotalItems = countTOCItems(tocLogs)
-			}
 
 			// Level 2: Run pg_restore -j directly over the Docker network
 			// (avoids writing a huge .sql file and keeps full multi-core parallelism). Fall back to SQL conversion on error.
@@ -1352,7 +1362,7 @@ func (m *Manager) restoreBackupWithProgress(ctx context.Context, inst models.Odo
 				if jobs > 1 {
 					directArgs = append(directArgs, "-j", strconv.Itoa(jobs))
 				}
-				directTotalItems := compatTotalItems
+				directTOC := tocLogs
 				var directTOCPath string
 				if tocExit == 0 && tocLogs != "" && (opts.SkipIndexes || opts.SkipUniqueIndexes) {
 					var uniqueNames map[string]bool
@@ -1374,11 +1384,12 @@ func (m *Manager) restoreBackupWithProgress(ctx context.Context, inst models.Odo
 						if wErr := os.WriteFile(directTOCPath, []byte(filteredTOC), 0o600); wErr == nil {
 							defer os.Remove(directTOCPath)
 							directArgs = append(directArgs, "-L", "/work/"+tocFileName)
-							directTotalItems = countTOCItems(filteredTOC)
+							directTOC = filteredTOC
 							addLog(fmt.Sprintf("Skipping %d index(es) from compat pg_restore TOC.", skipped))
 						}
 					}
 				}
+				directTracker := newPGRestoreTracker(directTOC, jobs > 1)
 				directArgs = append(directArgs, "/work/"+fileName)
 
 				addLog(fmt.Sprintf("Attempting direct parallel pg_restore (%d job(s)) via %s -> %s...", jobs, compatImage, inst.DBContainerName))
@@ -1423,7 +1434,8 @@ func (m *Manager) restoreBackupWithProgress(ctx context.Context, inst models.Odo
 						}()
 						dStarted := time.Now()
 						dSeen := 0
-						var dDone int64
+						dTick := 0
+						var lastDBSize int64
 						dTicker := time.NewTicker(1 * time.Second)
 						pollDirect := func() {
 							logs, lErr := m.docker.ContainerLogs(ctx, dcid, 500000)
@@ -1432,31 +1444,28 @@ func (m *Manager) restoreBackupWithProgress(ctx context.Context, inst models.Odo
 								if len(lines) > dSeen {
 									for _, l := range lines[dSeen:] {
 										addLog(l)
-										if isPGRestoreProgressLine(l) {
-											dDone++
-										}
+										directTracker.ObserveLine(l)
 									}
 									dSeen = len(lines)
 								}
 							}
+							if dTick%3 == 0 {
+								if sz := queryTargetDBSize(); sz > 0 {
+									lastDBSize = sz
+								}
+							}
+							dTick++
 							elapsed := time.Since(dStarted).Seconds()
-							var pct, speed float64
-							var procBytes, eta int64
-							if directTotalItems > 0 {
-								ratio := float64(dDone) / float64(directTotalItems)
-								if ratio > 0.99 {
-									ratio = 0.99
-								}
-								pct = ratio * 100
-								procBytes = int64(float64(totalBytes) * ratio)
+							stepLabel, pct := directTracker.Snapshot(fmt.Sprintf("Direct pg_restore (%d core)", jobs))
+							var speed float64
+							var eta int64
+							if elapsed > 0.5 && lastDBSize > 0 {
+								speed = float64(lastDBSize) / elapsed
 							}
-							if elapsed > 0.2 && procBytes > 0 {
-								speed = float64(procBytes) / elapsed
-								if totalBytes > procBytes {
-									eta = int64(float64(totalBytes-procBytes) / speed)
-								}
+							if pct > 1 && pct < 99 && elapsed > 1 {
+								eta = int64(elapsed * (100 - pct) / pct)
 							}
-							emit(fmt.Sprintf("Direct parallel pg_restore (%d core(s))...", jobs), totalBytes, procBytes, pct, speed, eta)
+							emit(stepLabel, totalBytes, lastDBSize, pct, speed, eta)
 						}
 						var dwr dWaitResult
 					directLoop:
@@ -1536,7 +1545,7 @@ func (m *Manager) restoreBackupWithProgress(ctx context.Context, inst models.Odo
 
 			convStarted := time.Now()
 			seenLogLines := 0
-			var doneItems int64
+			convTracker := newPGRestoreTracker(tocLogs, false)
 			ticker := time.NewTicker(1 * time.Second)
 			defer ticker.Stop()
 
@@ -1547,31 +1556,25 @@ func (m *Manager) restoreBackupWithProgress(ctx context.Context, inst models.Odo
 					if len(lines) > seenLogLines {
 						for _, l := range lines[seenLogLines:] {
 							addLog(l)
-							if isPGRestoreProgressLine(l) {
-								doneItems++
-							}
+							convTracker.ObserveLine(l)
 						}
 						seenLogLines = len(lines)
 					}
 				}
 				elapsed := time.Since(convStarted).Seconds()
-				var pct, speed float64
-				var processedBytes, eta int64
-				if compatTotalItems > 0 {
-					ratio := float64(doneItems) / float64(compatTotalItems)
-					if ratio > 0.99 {
-						ratio = 0.99
-					}
-					pct = ratio * 100
-					processedBytes = int64(float64(totalBytes) * ratio)
+				stepLabel, pct := convTracker.Snapshot("Converting dump to SQL (" + compatImage + ")")
+				var writtenBytes, eta int64
+				var speed float64
+				if st, sErr := os.Stat(convertedHostSQLPath); sErr == nil {
+					writtenBytes = st.Size()
 				}
-				if elapsed > 0.2 && processedBytes > 0 {
-					speed = float64(processedBytes) / elapsed
-					if totalBytes > processedBytes {
-						eta = int64(float64(totalBytes-processedBytes) / speed)
-					}
+				if elapsed > 0.5 && writtenBytes > 0 {
+					speed = float64(writtenBytes) / elapsed
 				}
-				emit("Converting dump to SQL ("+compatImage+")...", totalBytes, processedBytes, pct, speed, eta)
+				if pct > 1 && pct < 99 && elapsed > 1 {
+					eta = int64(elapsed * (100 - pct) / pct)
+				}
+				emit(stepLabel, totalBytes, writtenBytes, pct, speed, eta)
 			}
 
 			var wr waitResult
@@ -1633,14 +1636,10 @@ func (m *Manager) restoreBackupWithProgress(ctx context.Context, inst models.Odo
 			}
 			defer os.Remove(hostDataPath)
 
-			// Count TOC items for progress estimation & version compatibility check
-			var totalItems int64
+			// Inspect TOC for phase-weighted progress & version compatibility check
 			tocOut, tocCode, tocErr := m.docker.Exec(ctx, inst.DBContainerName, []string{
 				"pg_restore", "-l", pgContainerTempPath,
 			}, pgEnv)
-			if tocErr == nil && tocCode == 0 {
-				totalItems = countTOCItems(tocOut)
-			}
 
 			if tocErr == nil && tocCode != 0 && strings.Contains(tocOut, "unsupported version") {
 				if opts.MismatchAction == "" {
@@ -1669,56 +1668,17 @@ func (m *Manager) restoreBackupWithProgress(ctx context.Context, inst models.Odo
 					}
 				}
 
-				var processedItems atomic.Int64
-				started := time.Now()
-				doneCh := make(chan struct{})
-				go func() {
-					ticker := time.NewTicker(1 * time.Second)
-					defer ticker.Stop()
-					for {
-						select {
-						case <-doneCh:
-							return
-						case <-ticker.C:
-							doneItems := processedItems.Load()
-							elapsed := time.Since(started).Seconds()
-							var pct, speed float64
-							var processedBytes, eta int64
-							if totalItems > 0 {
-								ratio := float64(doneItems) / float64(totalItems)
-								if ratio > 0.99 {
-									ratio = 0.99
-								}
-								pct = ratio * 100
-								processedBytes = int64(float64(totalBytes) * ratio)
-							}
-							if elapsed > 0.2 && processedBytes > 0 {
-								speed = float64(processedBytes) / elapsed
-								if totalBytes > processedBytes {
-									eta = int64(float64(totalBytes-processedBytes) / speed)
-								}
-							}
-							emit("Restoring PostgreSQL dump (pg_restore)...", totalBytes, processedBytes, pct, speed, eta)
-						}
-					}
-				}()
-
-				var outBuf bytes.Buffer
-				lw := &lineLogWriter{
-					onLine: func(line string) {
-						addLog(line)
-						if isPGRestoreProgressLine(line) {
-							processedItems.Add(1)
-						}
-					},
-				}
-				mw := io.MultiWriter(&outBuf, lw)
 				jobs := resolveParallelJobs(opts.ParallelJobs)
 				pgRestoreArgs := []string{"pg_restore", "--no-owner", "-v", "-U", pgUser, "-d", targetDBName}
 				if jobs > 1 {
 					pgRestoreArgs = append(pgRestoreArgs, "-j", strconv.Itoa(jobs))
 				}
 				addLog(fmt.Sprintf("Running pg_restore with %d parallel job(s) (host CPU: %d core(s)).", jobs, runtime.NumCPU()))
+
+				activeTOC := ""
+				if tocErr == nil && tocCode == 0 {
+					activeTOC = tocOut
+				}
 				if tocErr == nil && tocCode == 0 && (opts.SkipIndexes || opts.SkipUniqueIndexes) {
 					var uniqueNames map[string]bool
 					if !opts.SkipUniqueIndexes {
@@ -1736,17 +1696,63 @@ func (m *Manager) restoreBackupWithProgress(ctx context.Context, inst models.Odo
 						if wErr := os.WriteFile(hostTOCPath, []byte(filteredTOC), 0o600); wErr == nil {
 							defer os.Remove(hostTOCPath)
 							pgRestoreArgs = append(pgRestoreArgs, "-L", "/var/lib/postgresql/data/"+tocName)
-							totalItems = countTOCItems(filteredTOC)
+							activeTOC = filteredTOC
 							addLog(fmt.Sprintf("Skipping %d index(es) from pg_restore TOC.", skipped))
 						}
 					}
 				}
 				pgRestoreArgs = append(pgRestoreArgs, pgContainerTempPath)
 
+				tracker := newPGRestoreTracker(activeTOC, jobs > 1)
+				started := time.Now()
+				doneCh := make(chan struct{})
+				go func() {
+					ticker := time.NewTicker(1 * time.Second)
+					defer ticker.Stop()
+					tickCount := 0
+					var lastDBSize int64
+					for {
+						select {
+						case <-doneCh:
+							return
+						case <-ticker.C:
+							if tickCount%3 == 0 {
+								if sz := queryTargetDBSize(); sz > 0 {
+									lastDBSize = sz
+								}
+							}
+							tickCount++
+							elapsed := time.Since(started).Seconds()
+							stepLabel, pct := tracker.Snapshot("")
+							var speed float64
+							var eta int64
+							if elapsed > 0.5 && lastDBSize > 0 {
+								speed = float64(lastDBSize) / elapsed
+							}
+							if pct > 1 && pct < 99 && elapsed > 1 {
+								eta = int64(elapsed * (100 - pct) / pct)
+							}
+							emit(stepLabel, totalBytes, lastDBSize, pct, speed, eta)
+						}
+					}
+				}()
+
+				var outBuf bytes.Buffer
+				lw := &lineLogWriter{
+					onLine: func(line string) {
+						addLog(line)
+						tracker.ObserveLine(line)
+					},
+				}
+				mw := io.MultiWriter(&outBuf, lw)
+
 				setStep("Restoring PostgreSQL dump (pg_restore)...")
 				code, err := m.docker.ExecStreamCombined(ctx, inst.DBContainerName, pgRestoreArgs, pgEnv, mw)
 				close(doneCh)
 				lw.Flush()
+				if finalSz := queryTargetDBSize(); finalSz > 0 {
+					curProg.ProcessedBytes = finalSz
+				}
 				emit(curProg.Step, totalBytes, curProg.ProcessedBytes, curProg.ProgressPct, curProg.SpeedBytesPerSec, curProg.EtaSeconds)
 				if err != nil {
 					return err
