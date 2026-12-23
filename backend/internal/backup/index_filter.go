@@ -13,7 +13,8 @@ type RestoreOptions struct {
 	Neutralize        bool
 	SkipIndexes       bool   // skip non-unique CREATE INDEX
 	SkipUniqueIndexes bool   // skip CREATE UNIQUE INDEX (implies SkipIndexes)
-	ParallelJobs      int    // 0 = all host CPU cores; used by pg_restore -j
+	ParallelJobs      int    // 0 = all host CPU cores; used by pg_restore -j & SQL tuning/splitter
+	ParallelSQL       bool   // split standard pg_dump .sql COPY blocks across N parallel psql connections
 	MismatchAction    string // "", "convert", "upgrade"
 }
 

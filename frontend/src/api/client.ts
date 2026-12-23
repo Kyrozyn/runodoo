@@ -456,7 +456,7 @@ export const api = {
     instanceId: string,
     targetDbName: string,
     neutralize = false,
-    options?: { skipIndexes?: boolean; skipUniqueIndexes?: boolean; parallelJobs?: number }
+    options?: { skipIndexes?: boolean; skipUniqueIndexes?: boolean; parallelJobs?: number; parallelSql?: boolean }
   ) =>
     request<BackupJob>(`/api/backups/${id}/restore`, {
       method: 'POST',
@@ -467,6 +467,7 @@ export const api = {
         skipIndexes: !!options?.skipIndexes,
         skipUniqueIndexes: !!options?.skipUniqueIndexes,
         parallelJobs: options?.parallelJobs || 0,
+        parallelSql: !!options?.parallelSql,
       }),
     }),
   uploadRestoreBackup: (
@@ -475,7 +476,7 @@ export const api = {
     file: File,
     onProgress?: (p: UploadProgress) => void,
     neutralize = false,
-    options?: { skipIndexes?: boolean; skipUniqueIndexes?: boolean; parallelJobs?: number }
+    options?: { skipIndexes?: boolean; skipUniqueIndexes?: boolean; parallelJobs?: number; parallelSql?: boolean }
   ) => {
     const fd = new FormData()
     fd.append('instanceId', instanceId)
@@ -485,6 +486,9 @@ export const api = {
     fd.append('skipUniqueIndexes', options?.skipUniqueIndexes ? 'true' : 'false')
     if (options?.parallelJobs && options.parallelJobs > 0) {
       fd.append('parallelJobs', String(options.parallelJobs))
+    }
+    if (options?.parallelSql) {
+      fd.append('parallelSql', 'true')
     }
     fd.append('file', file)
     return uploadFormDataWithProgress<BackupJob>('/api/backups/upload-restore', fd, onProgress)

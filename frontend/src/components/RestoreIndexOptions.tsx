@@ -12,6 +12,12 @@ export function isDumpFileName(name?: string): boolean {
   return lower.endsWith('.dump') || lower.endsWith('.backup')
 }
 
+export function isSqlOrZipFileName(name?: string): boolean {
+  if (!name) return false
+  const lower = name.trim().toLowerCase()
+  return lower.endsWith('.sql') || lower.endsWith('.zip')
+}
+
 let cachedHostCores: number | null = null
 let hostCoresPromise: Promise<number> | null = null
 
@@ -36,13 +42,17 @@ function fetchHostCores(): Promise<number> {
 export function RestoreParallelOptions({
   fileName,
   value,
+  parallelSql = false,
   disabled,
   onChange,
+  onChangeParallelSql,
 }: {
   fileName?: string
   value: number
+  parallelSql?: boolean
   disabled?: boolean
   onChange: (jobs: number) => void
+  onChangeParallelSql?: (enabled: boolean) => void
 }) {
   const [hostCores, setHostCores] = useState<number>(cachedHostCores ?? 1)
 
@@ -56,21 +66,63 @@ export function RestoreParallelOptions({
     }
   }, [])
 
-  if (!isDumpFileName(fileName)) return null
+  const isDump = isDumpFileName(fileName)
+  const isSql = isSqlOrZipFileName(fileName)
+  if (!isDump && !isSql) return null
 
   const effectiveJobs = value > 0 ? Math.min(value, hostCores) : hostCores
   const halfCores = Math.max(1, Math.floor(hostCores / 2))
 
   return (
-    <div className="space-y-2 rounded-lg border border-indigo-200 bg-indigo-50/50 p-3 text-xs text-slate-700">
+    <div className="space-y-2.5 rounded-lg border border-indigo-200 bg-indigo-50/50 p-3 text-xs text-slate-700">
       <div className="flex items-center justify-between gap-2">
         <span className="font-semibold text-slate-800">
-          Parallel Restore Cores (<code>pg_restore -j</code>)
+          {isDump ? (
+            <>Parallel Restore Cores (<code>pg_restore -j</code>)</>
+          ) : (
+            <>SQL Restore Acceleration &amp; Cores</>
+          )}
         </span>
         <span className="rounded-full bg-white px-2 py-0.5 font-mono text-[11px] font-medium text-indigo-700 border border-indigo-200">
           {effectiveJobs} / {hostCores} cores
         </span>
       </div>
+
+      {isSql && onChangeParallelSql && (
+        <div className="space-y-1.5 rounded-md border border-indigo-200/80 bg-white p-2.5">
+          <div className="font-medium text-slate-800">Mode Restore SQL:</div>
+          <label className="flex items-start gap-2 cursor-pointer">
+            <input
+              type="radio"
+              name={`sql-mode-${fileName || 'restore'}`}
+              className="mt-0.5"
+              disabled={disabled}
+              checked={!parallelSql}
+              onChange={() => onChangeParallelSql(false)}
+            />
+            <span>
+              <strong>Standard + Session Tuning (Aman)</strong> — 1 koneksi <code>psql</code> dengan{' '}
+              <code>synchronous_commit=off</code>, <code>maintenance_work_mem</code> besar, dan paralel{' '}
+              <code>CREATE INDEX</code> ({effectiveJobs} worker).
+            </span>
+          </label>
+          <label className="flex items-start gap-2 cursor-pointer">
+            <input
+              type="radio"
+              name={`sql-mode-${fileName || 'restore'}`}
+              className="mt-0.5"
+              disabled={disabled}
+              checked={parallelSql}
+              onChange={() => onChangeParallelSql(true)}
+            />
+            <span>
+              <strong>Parallel SQL Splitter (Maksimal — Multi-koneksi)</strong> — memecah blok{' '}
+              <code>COPY</code> standar <code>pg_dump</code> ke <strong>{effectiveJobs} koneksi paralel</strong>{' '}
+              + Session Tuning (otomatis fallback ke Standard jika format SQL bukan standar <code>pg_dump</code>).
+            </span>
+          </label>
+        </div>
+      )}
       <div className="flex flex-wrap items-center gap-2">
         <input
           type="number"
@@ -132,7 +184,7 @@ export function RestoreParallelOptions({
         </div>
       </div>
       <p className="text-[11px] text-slate-500">
-        Default menggunakan semua core yang tersedia ({hostCores} core) untuk mempercepat restore file <code>.dump</code>. Kurangi jika server sedang dipakai production.
+        Default menggunakan semua core yang tersedia ({hostCores} core) untuk mempercepat restore. Kurangi jika server sedang dipakai production.
       </p>
     </div>
   )

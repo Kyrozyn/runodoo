@@ -218,6 +218,7 @@ type BackupJob struct {
 	SkipIndexes       bool            `json:"skipIndexes,omitempty"`
 	SkipUniqueIndexes bool            `json:"skipUniqueIndexes,omitempty"`
 	ParallelJobs      int             `json:"parallelJobs,omitempty"`
+	ParallelSQL       bool            `json:"parallelSql,omitempty"`
 	MismatchAction    string          `json:"mismatchAction,omitempty"` // "", "convert", "upgrade"
 	DumpFormatVer     string          `json:"dumpFormatVer,omitempty"`  // e.g. "1.16"
 	CurrentDBImage    string          `json:"currentDbImage,omitempty"` // e.g. "postgres:16-alpine"

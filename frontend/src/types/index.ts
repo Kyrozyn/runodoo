@@ -237,6 +237,7 @@ export interface BackupJob {
   skipIndexes?: boolean
   skipUniqueIndexes?: boolean
   parallelJobs?: number
+  parallelSql?: boolean
   mismatchAction?: string
   dumpFormatVer?: string
   currentDbImage?: string

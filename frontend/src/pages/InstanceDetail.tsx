@@ -73,6 +73,7 @@ export function InstanceDetail({
   const [restoreFile, setRestoreFile] = useState<File | null>(null)
   const [restoreIndexOpts, setRestoreIndexOpts] = useState<IndexSkipState>({ skipIndexes: false, skipUniqueIndexes: false })
   const [restoreParallelJobs, setRestoreParallelJobs] = useState(0)
+  const [restoreParallelSql, setRestoreParallelSql] = useState(false)
   const [uploadProgress, setUploadProgress] = useState<{
     loaded: number
     total: number
@@ -2526,7 +2527,7 @@ export function InstanceDetail({
             try {
               const job = await api.uploadRestoreBackup(inst.id, target, restoreFile, (p) => {
                 setUploadProgress(p)
-              }, false, { ...restoreIndexOpts, parallelJobs: restoreParallelJobs })
+              }, false, { ...restoreIndexOpts, parallelJobs: restoreParallelJobs, parallelSql: restoreParallelSql })
               setRestoreJob(job)
               notify(`Upload complete! Restore queued for "${target}"`)
               setShowRestoreDb(false)
@@ -2534,6 +2535,7 @@ export function InstanceDetail({
               setRestoreFile(null)
               setRestoreIndexOpts({ skipIndexes: false, skipUniqueIndexes: false })
               setRestoreParallelJobs(0)
+              setRestoreParallelSql(false)
               setUploadProgress(null)
               if (onOpenJob) {
                 onOpenJob(job.id)
@@ -2605,8 +2607,10 @@ export function InstanceDetail({
           <RestoreParallelOptions
             fileName={restoreFile?.name}
             value={restoreParallelJobs}
+            parallelSql={restoreParallelSql}
             disabled={busyAction === 'restore-db'}
             onChange={setRestoreParallelJobs}
+            onChangeParallelSql={setRestoreParallelSql}
           />
 
           <RestoreIndexOptions

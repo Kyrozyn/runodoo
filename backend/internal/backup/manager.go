@@ -26,6 +26,7 @@ import (
 	"github.com/runodoo/runodoo/internal/docker"
 	"github.com/runodoo/runodoo/internal/models"
 	"github.com/runodoo/runodoo/internal/store"
+	"github.com/runodoo/runodoo/internal/system"
 )
 
 type Manager struct {
@@ -212,6 +213,7 @@ func (m *Manager) EnqueueRestore(inst models.OdooInstance, zipPath, targetDBName
 		SkipIndexes:       opts.SkipIndexes,
 		SkipUniqueIndexes: opts.SkipUniqueIndexes,
 		ParallelJobs:      opts.ParallelJobs,
+		ParallelSQL:       opts.ParallelSQL,
 		ZipPath:           zipPath,
 		CleanupZip:        cleanupZip,
 		CreatedAt:         time.Now(),
@@ -478,6 +480,7 @@ func (m *Manager) executeJob(jobID string) {
 			SkipIndexes:       job.SkipIndexes,
 			SkipUniqueIndexes: job.SkipUniqueIndexes,
 			ParallelJobs:      job.ParallelJobs,
+			ParallelSQL:       job.ParallelSQL,
 			MismatchAction:    job.MismatchAction,
 		}, onProgress)
 		if err != nil {
@@ -1038,12 +1041,220 @@ func (m *Manager) restoreBackupWithProgress(ctx context.Context, inst models.Odo
 			return err
 		}
 		totalBytes := fi.Size()
+		jobs := resolveParallelJobs(opts.ParallelJobs)
+		sysInfo := system.CollectSystemInfo(m.cfg.DataDir, m.cfg.Port, true, "")
+		tuningPreamble := buildSQLTuningPreamble(jobs, sysInfo.TotalRAMMB)
+
+		execPSQLStream := func(runCtx context.Context, r io.Reader, out io.Writer) (int, error) {
+			return m.docker.ExecWithStdin(runCtx, inst.DBContainerName, []string{
+				"psql", "-U", pgUser, "-d", targetDBName,
+			}, pgEnv, r, out, out)
+		}
+
+		// Level 3: Optional Parallel SQL Splitter for standard multi-table pg_dump files
+		if opts.ParallelSQL && jobs > 1 {
+			setStep("Scanning SQL dump structure for parallel restore...")
+			plan, scanErr := scanSQLSections(path)
+			if scanErr == nil && plan.canParallelize {
+				addLog(fmt.Sprintf("Parallel SQL Splitter: detected %d COPY table block(s); running with %d parallel psql connections + session tuning.", len(plan.copyBlocks), jobs))
+
+				var totalProcessed atomic.Int64
+				started := time.Now()
+				doneCh := make(chan struct{})
+				go func() {
+					ticker := time.NewTicker(1 * time.Second)
+					defer ticker.Stop()
+					for {
+						select {
+						case <-doneCh:
+							return
+						case <-ticker.C:
+							read := totalProcessed.Load()
+							elapsed := time.Since(started).Seconds()
+							var speed, pct float64
+							var eta int64
+							if elapsed > 0.2 {
+								speed = float64(read) / elapsed
+							}
+							if totalBytes > 0 {
+								pct = float64(read) * 100 / float64(totalBytes)
+								if pct > 99 {
+									pct = 99
+								}
+								if speed > 0 && read < totalBytes {
+									eta = int64(float64(totalBytes-read) / speed)
+								}
+							}
+							emit(curProg.Step, totalBytes, read, pct, speed, eta)
+						}
+					}
+				}()
+				defer close(doneCh)
+
+				// Phase 1: Pre-data (schema/DDL) sequentially
+				setStep("Restoring SQL schema / pre-data (Phase 1/3)...")
+				preFile, err := os.Open(path)
+				if err != nil {
+					return err
+				}
+				preCR := &countingReader{r: io.NewSectionReader(preFile, 0, plan.preEnd)}
+				var preOut bytes.Buffer
+				preLW := &lineLogWriter{onLine: addLog}
+				preMW := io.MultiWriter(&preOut, preLW)
+				code, err := execPSQLStream(ctx, io.MultiReader(strings.NewReader(tuningPreamble), preCR), preMW)
+				preFile.Close()
+				preLW.Flush()
+				totalProcessed.Add(preCR.n.Load())
+				if err != nil {
+					return err
+				}
+				if code != 0 {
+					return fmt.Errorf("psql pre-data restore failed (exit %d): %s", code, strings.TrimSpace(preOut.String()))
+				}
+
+				// Phase 2: Data COPY blocks in parallel (largest tables first)
+				setStep(fmt.Sprintf("Restoring %d table(s) in parallel (%d connections, Phase 2/3)...", len(plan.copyBlocks), jobs))
+				blocks := append([]copyBlock(nil), plan.copyBlocks...)
+				sort.Slice(blocks, func(i, j int) bool {
+					return (blocks[i].end - blocks[i].start) > (blocks[j].end - blocks[j].start)
+				})
+
+				workerCtx, cancelWorkers := context.WithCancel(ctx)
+				defer cancelWorkers()
+
+				workCh := make(chan copyBlock)
+				var firstErr error
+				var errMu sync.Mutex
+				var wg sync.WaitGroup
+
+				workerCount := jobs
+				if workerCount > len(blocks) {
+					workerCount = len(blocks)
+				}
+				for w := 0; w < workerCount; w++ {
+					wg.Add(1)
+					go func() {
+						defer wg.Done()
+						wf, oErr := os.Open(path)
+						if oErr != nil {
+							errMu.Lock()
+							if firstErr == nil {
+								firstErr = oErr
+								cancelWorkers()
+							}
+							errMu.Unlock()
+							return
+						}
+						defer wf.Close()
+
+						for blk := range workCh {
+							if workerCtx.Err() != nil {
+								return
+							}
+							sec := io.NewSectionReader(wf, blk.start, blk.end-blk.start)
+							bcr := &countingReader{r: sec}
+							var prev int64
+							reader := io.MultiReader(
+								strings.NewReader(tuningPreamble+plan.dumpPreamble),
+								&progressHookReader{r: bcr, onRead: func(n int64) {
+									cur := bcr.n.Load()
+									delta := cur - prev
+									prev = cur
+									if delta > 0 {
+										totalProcessed.Add(delta)
+									}
+								}},
+							)
+							var wOut bytes.Buffer
+							wLW := &lineLogWriter{onLine: addLog}
+							wMW := io.MultiWriter(&wOut, wLW)
+							wCode, wErr := execPSQLStream(workerCtx, reader, wMW)
+							wLW.Flush()
+							if wErr != nil || wCode != 0 {
+								errMu.Lock()
+								if firstErr == nil {
+									if wErr != nil {
+										firstErr = fmt.Errorf("parallel COPY %s failed: %w", blk.table, wErr)
+									} else {
+										firstErr = fmt.Errorf("parallel COPY %s failed (exit %d): %s", blk.table, wCode, strings.TrimSpace(wOut.String()))
+									}
+									cancelWorkers()
+								}
+								errMu.Unlock()
+								return
+							}
+						}
+					}()
+				}
+
+			feedLoop:
+				for _, blk := range blocks {
+					select {
+					case <-workerCtx.Done():
+						break feedLoop
+					case workCh <- blk:
+					}
+				}
+				close(workCh)
+				wg.Wait()
+				if firstErr != nil {
+					return firstErr
+				}
+
+				// Phase 3: Post-data (setval, constraints, indexes) with parallel maintenance workers
+				setStep(fmt.Sprintf("Restoring constraints & indexes (max_parallel_maintenance_workers=%d, Phase 3/3)...", jobs))
+				postFile, err := os.Open(path)
+				if err != nil {
+					return err
+				}
+				postLen := totalBytes - plan.postStart
+				var postReader io.Reader = io.NewSectionReader(postFile, plan.postStart, postLen)
+				if opts.SkipIndexes || opts.SkipUniqueIndexes {
+					addLog("Filtering index statements from SQL post-data...")
+					postReader = newFilteredSQLReader(postReader, opts.SkipIndexes, opts.SkipUniqueIndexes, func(n int64) {
+						addLog(fmt.Sprintf("Skipped %d index statement(s) from SQL dump.", n))
+					})
+				}
+				postCR := &countingReader{r: postReader}
+				var postPrev int64
+				trackedPost := &progressHookReader{r: postCR, onRead: func(_ int64) {
+					cur := postCR.n.Load()
+					delta := cur - postPrev
+					postPrev = cur
+					if delta > 0 {
+						totalProcessed.Add(delta)
+					}
+				}}
+				var postOut bytes.Buffer
+				postLW := &lineLogWriter{onLine: addLog}
+				postMW := io.MultiWriter(&postOut, postLW)
+				postStream := io.MultiReader(
+					strings.NewReader(tuningPreamble+plan.dumpPreamble+plan.midStatements),
+					trackedPost,
+				)
+				code, err = execPSQLStream(ctx, postStream, postMW)
+				postFile.Close()
+				postLW.Flush()
+				emit("Restoring SQL dump (parallel complete)", totalBytes, totalBytes, 100, curProg.SpeedBytesPerSec, 0)
+				if err != nil {
+					return err
+				}
+				if code != 0 {
+					return fmt.Errorf("psql post-data restore failed (exit %d): %s", code, strings.TrimSpace(postOut.String()))
+				}
+				return nil
+			}
+			addLog("SQL file is not a standard multi-table pg_dump layout; falling back to standard psql with session tuning.")
+		}
+
+		// Level 1: Standard psql with session-level tuning preamble
 		f, err := os.Open(path)
 		if err != nil {
 			return err
 		}
 		defer f.Close()
 
+		addLog(fmt.Sprintf("Applying psql session tuning (synchronous_commit=off, max_parallel_maintenance_workers=%d).", jobs))
 		var sqlReader io.Reader = f
 		if opts.SkipIndexes || opts.SkipUniqueIndexes {
 			addLog("Filtering index statements from SQL dump...")
@@ -1088,9 +1299,7 @@ func (m *Manager) restoreBackupWithProgress(ctx context.Context, inst models.Odo
 		lw := &lineLogWriter{onLine: addLog}
 		mw := io.MultiWriter(&outBuf, lw)
 		setStep("Restoring SQL dump (psql)...")
-		code, err := m.docker.ExecWithStdin(ctx, inst.DBContainerName, []string{
-			"psql", "-U", pgUser, "-d", targetDBName,
-		}, pgEnv, cr, mw, mw)
+		code, err := execPSQLStream(ctx, io.MultiReader(strings.NewReader(tuningPreamble), cr), mw)
 		close(doneCh)
 		lw.Flush()
 		emit(curProg.Step, totalBytes, cr.n.Load(), curProg.ProgressPct, curProg.SpeedBytesPerSec, curProg.EtaSeconds)
@@ -1129,6 +1338,151 @@ func (m *Manager) restoreBackupWithProgress(ctx context.Context, inst models.Odo
 			})
 			if tocExit == 0 && tocLogs != "" {
 				compatTotalItems = countTOCItems(tocLogs)
+			}
+
+			// Level 2: Run pg_restore -j directly over the Docker network
+			// (avoids writing a huge .sql file and keeps full multi-core parallelism). Fall back to SQL conversion on error.
+			{
+				jobs := resolveParallelJobs(opts.ParallelJobs)
+				directArgs := []string{
+					"pg_restore", "-v", "--no-owner", "--no-privileges",
+					"-h", inst.DBContainerName, "-p", "5432",
+					"-U", pgUser, "-d", targetDBName,
+				}
+				if jobs > 1 {
+					directArgs = append(directArgs, "-j", strconv.Itoa(jobs))
+				}
+				directTotalItems := compatTotalItems
+				var directTOCPath string
+				if tocExit == 0 && tocLogs != "" && (opts.SkipIndexes || opts.SkipUniqueIndexes) {
+					var uniqueNames map[string]bool
+					if !opts.SkipUniqueIndexes {
+						sOut, sCode, sErr := m.docker.RunOneShot(ctx, docker.CreateContainerSpec{
+							Name:  "runodoo-pgschema-" + randomID(),
+							Image: compatImage,
+							Binds: []string{hostWorkDir + ":/work"},
+							Cmd:   []string{"pg_restore", "-s", "/work/" + fileName},
+						})
+						if sErr == nil && sCode == 0 {
+							uniqueNames = extractUniqueIndexNames(sOut)
+						}
+					}
+					filteredTOC, skipped := filterPGRestoreTOC(tocLogs, uniqueNames, opts.SkipIndexes, opts.SkipUniqueIndexes)
+					if skipped > 0 {
+						tocFileName := "runodoo_compat_toc_" + randomID() + ".lst"
+						directTOCPath = filepath.Join(workDir, tocFileName)
+						if wErr := os.WriteFile(directTOCPath, []byte(filteredTOC), 0o600); wErr == nil {
+							defer os.Remove(directTOCPath)
+							directArgs = append(directArgs, "-L", "/work/"+tocFileName)
+							directTotalItems = countTOCItems(filteredTOC)
+							addLog(fmt.Sprintf("Skipping %d index(es) from compat pg_restore TOC.", skipped))
+						}
+					}
+				}
+				directArgs = append(directArgs, "/work/"+fileName)
+
+				addLog(fmt.Sprintf("Attempting direct parallel pg_restore (%d job(s)) via %s -> %s...", jobs, compatImage, inst.DBContainerName))
+				setStep(fmt.Sprintf("Restoring dump directly via %s (%d core(s))...", compatImage, jobs))
+				dcid, dErr := m.docker.CreateContainer(ctx, docker.CreateContainerSpec{
+					Name:          "runodoo-pgrestore-direct-" + randomID(),
+					Image:         compatImage,
+					Network:       m.cfg.DockerNetwork,
+					Env:           pgEnv,
+					RestartPolicy: "no",
+					Binds:         []string{hostWorkDir + ":/work"},
+					Cmd:           directArgs,
+				})
+				if dErr == nil {
+					defer func() {
+						_ = m.docker.RemoveContainer(context.Background(), dcid, true)
+					}()
+					if sErr := m.docker.StartContainer(ctx, dcid); sErr == nil {
+						type dWaitResult struct {
+							code int
+							err  error
+						}
+						dWaitCh := make(chan dWaitResult, 1)
+						go func() {
+							for {
+								select {
+								case <-ctx.Done():
+									dWaitCh <- dWaitResult{code: -1, err: ctx.Err()}
+									return
+								case <-time.After(500 * time.Millisecond):
+									insp, iErr := m.docker.InspectContainer(ctx, dcid)
+									if iErr != nil {
+										dWaitCh <- dWaitResult{code: -1, err: iErr}
+										return
+									}
+									if !insp.State.Running {
+										dWaitCh <- dWaitResult{code: insp.State.ExitCode, err: nil}
+										return
+									}
+								}
+							}
+						}()
+						dStarted := time.Now()
+						dSeen := 0
+						var dDone int64
+						dTicker := time.NewTicker(1 * time.Second)
+						pollDirect := func() {
+							logs, lErr := m.docker.ContainerLogs(ctx, dcid, 500000)
+							if lErr == nil && logs != "" {
+								lines := strings.Split(logs, "\n")
+								if len(lines) > dSeen {
+									for _, l := range lines[dSeen:] {
+										addLog(l)
+										if isPGRestoreProgressLine(l) {
+											dDone++
+										}
+									}
+									dSeen = len(lines)
+								}
+							}
+							elapsed := time.Since(dStarted).Seconds()
+							var pct, speed float64
+							var procBytes, eta int64
+							if directTotalItems > 0 {
+								ratio := float64(dDone) / float64(directTotalItems)
+								if ratio > 0.99 {
+									ratio = 0.99
+								}
+								pct = ratio * 100
+								procBytes = int64(float64(totalBytes) * ratio)
+							}
+							if elapsed > 0.2 && procBytes > 0 {
+								speed = float64(procBytes) / elapsed
+								if totalBytes > procBytes {
+									eta = int64(float64(totalBytes-procBytes) / speed)
+								}
+							}
+							emit(fmt.Sprintf("Direct parallel pg_restore (%d core(s))...", jobs), totalBytes, procBytes, pct, speed, eta)
+						}
+						var dwr dWaitResult
+					directLoop:
+						for {
+							select {
+							case dwr = <-dWaitCh:
+								pollDirect()
+								break directLoop
+							case <-dTicker.C:
+								pollDirect()
+							}
+						}
+						dTicker.Stop()
+						if dwr.err == nil && dwr.code == 0 {
+							emit("Direct parallel pg_restore complete", totalBytes, totalBytes, 100, curProg.SpeedBytesPerSec, 0)
+							return nil
+						}
+						if ctx.Err() != nil {
+							return ctx.Err()
+						}
+						addLog(fmt.Sprintf("Direct parallel pg_restore exited with code %d; recreating DB and falling back to .sql conversion...", dwr.code))
+						if rErr := recreateTargetDB(); rErr != nil {
+							return rErr
+						}
+					}
+				}
 			}
 
 			convertedSQLName := "runodoo_converted_" + randomID() + ".sql"
