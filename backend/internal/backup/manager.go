@@ -1,4 +1,4 @@
-package backup
+﻿package backup
 
 import (
 	"archive/zip"
@@ -12,7 +12,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -209,6 +211,7 @@ func (m *Manager) EnqueueRestore(inst models.OdooInstance, zipPath, targetDBName
 		Neutralize:        opts.Neutralize,
 		SkipIndexes:       opts.SkipIndexes,
 		SkipUniqueIndexes: opts.SkipUniqueIndexes,
+		ParallelJobs:      opts.ParallelJobs,
 		ZipPath:           zipPath,
 		CleanupZip:        cleanupZip,
 		CreatedAt:         time.Now(),
@@ -474,6 +477,7 @@ func (m *Manager) executeJob(jobID string) {
 			Neutralize:        job.Neutralize,
 			SkipIndexes:       job.SkipIndexes,
 			SkipUniqueIndexes: job.SkipUniqueIndexes,
+			ParallelJobs:      job.ParallelJobs,
 			MismatchAction:    job.MismatchAction,
 		}, onProgress)
 		if err != nil {
@@ -482,7 +486,7 @@ func (m *Manager) executeJob(jobID string) {
 				keepZip = true
 				_ = m.updateJob(jobID, func(j *models.BackupJob) {
 					j.Status = models.BackupJobAwaitingAction
-					j.Step = fmt.Sprintf("Version mismatch: dump v%s vs %s — waiting for your choice", mmErr.ArchiveVer, mmErr.CurrentImage)
+					j.Step = fmt.Sprintf("Version mismatch: dump v%s vs %s â€” waiting for your choice", mmErr.ArchiveVer, mmErr.CurrentImage)
 					j.DumpFormatVer = mmErr.ArchiveVer
 					j.CurrentDBImage = mmErr.CurrentImage
 					j.TargetDBImage = mmErr.TargetImage
@@ -1355,7 +1359,12 @@ func (m *Manager) restoreBackupWithProgress(ctx context.Context, inst models.Odo
 					},
 				}
 				mw := io.MultiWriter(&outBuf, lw)
+				jobs := resolveParallelJobs(opts.ParallelJobs)
 				pgRestoreArgs := []string{"pg_restore", "--no-owner", "-v", "-U", pgUser, "-d", targetDBName}
+				if jobs > 1 {
+					pgRestoreArgs = append(pgRestoreArgs, "-j", strconv.Itoa(jobs))
+				}
+				addLog(fmt.Sprintf("Running pg_restore with %d parallel job(s) (host CPU: %d core(s)).", jobs, runtime.NumCPU()))
 				if tocErr == nil && tocCode == 0 && (opts.SkipIndexes || opts.SkipUniqueIndexes) {
 					var uniqueNames map[string]bool
 					if !opts.SkipUniqueIndexes {

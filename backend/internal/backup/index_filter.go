@@ -3,6 +3,7 @@ package backup
 import (
 	"bufio"
 	"io"
+	"runtime"
 	"strconv"
 	"strings"
 )
@@ -12,7 +13,21 @@ type RestoreOptions struct {
 	Neutralize        bool
 	SkipIndexes       bool   // skip non-unique CREATE INDEX
 	SkipUniqueIndexes bool   // skip CREATE UNIQUE INDEX (implies SkipIndexes)
+	ParallelJobs      int    // 0 = all host CPU cores; used by pg_restore -j
 	MismatchAction    string // "", "convert", "upgrade"
+}
+
+// resolveParallelJobs clamps the requested pg_restore -j count to [1, runtime.NumCPU()],
+// defaulting to all available host CPU cores when requested <= 0.
+func resolveParallelJobs(requested int) int {
+	maxCPU := runtime.NumCPU()
+	if maxCPU < 1 {
+		maxCPU = 1
+	}
+	if requested <= 0 || requested > maxCPU {
+		return maxCPU
+	}
+	return requested
 }
 
 func (o RestoreOptions) normalize() RestoreOptions {

@@ -1761,6 +1761,7 @@ func (s *Server) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 		Neutralize        bool   `json:"neutralize"`
 		SkipIndexes       bool   `json:"skipIndexes"`
 		SkipUniqueIndexes bool   `json:"skipUniqueIndexes"`
+		ParallelJobs      int    `json:"parallelJobs"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid request body")
@@ -1798,6 +1799,7 @@ func (s *Server) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 		Neutralize:        body.Neutralize,
 		SkipIndexes:       body.SkipIndexes,
 		SkipUniqueIndexes: body.SkipUniqueIndexes,
+		ParallelJobs:      body.ParallelJobs,
 	})
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
@@ -1820,6 +1822,7 @@ func (s *Server) handleUploadRestoreBackup(w http.ResponseWriter, r *http.Reques
 	neutralize := r.FormValue("neutralize") == "true" || r.FormValue("neutralize") == "1"
 	skipIndexes := r.FormValue("skipIndexes") == "true" || r.FormValue("skipIndexes") == "1"
 	skipUniqueIndexes := r.FormValue("skipUniqueIndexes") == "true" || r.FormValue("skipUniqueIndexes") == "1"
+	parallelJobs, _ := strconv.Atoi(strings.TrimSpace(r.FormValue("parallelJobs")))
 	inst, ok := s.store.FindInstance(instanceID)
 	if !ok {
 		writeErr(w, http.StatusNotFound, "instance not found")
@@ -1860,6 +1863,7 @@ func (s *Server) handleUploadRestoreBackup(w http.ResponseWriter, r *http.Reques
 		Neutralize:        neutralize,
 		SkipIndexes:       skipIndexes,
 		SkipUniqueIndexes: skipUniqueIndexes,
+		ParallelJobs:      parallelJobs,
 	})
 	if err != nil {
 		_ = os.Remove(tmpPath)

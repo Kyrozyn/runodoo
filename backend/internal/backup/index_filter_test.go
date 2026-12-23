@@ -118,3 +118,19 @@ func TestSuggestTargetPGImage(t *testing.T) {
 		}
 	}
 }
+
+func TestResolveParallelJobs(t *testing.T) {
+	maxCPU := resolveParallelJobs(0)
+	if maxCPU < 1 {
+		t.Fatalf("expected at least 1 CPU, got %d", maxCPU)
+	}
+	if got := resolveParallelJobs(-2); got != maxCPU {
+		t.Fatalf("expected negative requested jobs to default to %d, got %d", maxCPU, got)
+	}
+	if got := resolveParallelJobs(1); got != 1 {
+		t.Fatalf("expected 1 job, got %d", got)
+	}
+	if got := resolveParallelJobs(maxCPU + 10); got != maxCPU {
+		t.Fatalf("expected clamped %d jobs, got %d", maxCPU, got)
+	}
+}
