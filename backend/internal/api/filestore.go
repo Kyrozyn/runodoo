@@ -222,3 +222,25 @@ func (s *Server) handleFilestoreDiscardStaging(w http.ResponseWriter, r *http.Re
 	s.filestore.DiscardStaging(inst.ID, r.PathValue("stagingId"))
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
+
+func (s *Server) handleFilestoreFixPermissions(w http.ResponseWriter, r *http.Request) {
+	inst, ok := s.store.FindInstance(r.PathValue("id"))
+	if !ok {
+		writeErr(w, http.StatusNotFound, "instance not found")
+		return
+	}
+	var body struct {
+		DB string `json:"db"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	dirs, files, err := s.filestore.FixPermissions(inst.Name, body.DB)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":         true,
+		"dirsFixed":  dirs,
+		"filesFixed": files,
+	})
+}

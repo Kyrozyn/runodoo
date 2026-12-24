@@ -251,6 +251,7 @@ func (m *Manager) Mkdir(instanceName, dbName, parentRel, name string) (string, e
 	if err := os.MkdirAll(target, 0o777); err != nil {
 		return "", err
 	}
+	fixPathPerm(target, true)
 	return cleanRel, nil
 }
 
@@ -271,6 +272,7 @@ func (m *Manager) SaveFile(instanceName, dbName, dirRel, fileName string, r io.R
 	if err := os.MkdirAll(filepath.Dir(target), 0o777); err != nil {
 		return "", 0, err
 	}
+	fixPathPerm(filepath.Dir(target), true)
 	f, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o666)
 	if err != nil {
 		return "", 0, err
@@ -283,6 +285,7 @@ func (m *Manager) SaveFile(instanceName, dbName, dirRel, fileName string, r io.R
 	if closeErr != nil {
 		return "", n, closeErr
 	}
+	fixPathPerm(target, false)
 	return cleanRel, n, nil
 }
 
@@ -444,6 +447,7 @@ func (m *Manager) ApplyStagedRestore(instanceID, instanceName, stagingID, target
 	if err != nil {
 		return nil, err
 	}
+	_, _, _ = m.FixPermissions(instanceName, targetDB)
 	return &RestoreResult{
 		TargetDB:      targetDB,
 		Mode:          mode,
@@ -773,6 +777,58 @@ func extractFilestoreFromArchive(archivePath, format, prefix, dstRoot string) (i
 		}
 	}
 	return count, totalBytes, nil
+}
+
+// fixPathPerm applies unmasked permissions (0777 for dirs, 0666 for files) and best-effort
+// odoo container ownership (101:101) so the Odoo process can always stat/read/write filestore files.
+func fixPathPerm(p string, isDir bool) {
+	if isDir {
+		_ = os.Chmod(p, 0o777)
+	} else {
+		_ = os.Chmod(p, 0o666)
+	}
+	_ = os.Chown(p, 101, 101)
+}
+
+// FixPermissions recursively fixes permissions and ownership for a database filestore
+// (or the entire instance filestore if dbName is empty), including parent data/filestore dirs.
+func (m *Manager) FixPermissions(instanceName, dbName string) (dirsFixed int64, filesFixed int64, err error) {
+	dataDir := filepath.Join(m.instancesDir, instanceName, "data")
+	fsRoot := m.filestoreRoot(instanceName)
+
+	if _, sErr := os.Stat(dataDir); sErr == nil {
+		fixPathPerm(dataDir, true)
+	}
+	if _, sErr := os.Stat(fsRoot); sErr == nil {
+		fixPathPerm(fsRoot, true)
+	}
+
+	target := fsRoot
+	if strings.TrimSpace(dbName) != "" {
+		_, resolved, _, rErr := m.ResolvePath(instanceName, dbName, "")
+		if rErr != nil {
+			return 0, 0, rErr
+		}
+		target = resolved
+	}
+	if _, sErr := os.Stat(target); os.IsNotExist(sErr) {
+		return 0, 0, nil
+	}
+
+	err = filepath.WalkDir(target, func(p string, d os.DirEntry, wErr error) error {
+		if wErr != nil {
+			return nil
+		}
+		if d.IsDir() {
+			fixPathPerm(p, true)
+			dirsFixed++
+		} else {
+			fixPathPerm(p, false)
+			filesFixed++
+		}
+		return nil
+	})
+	return dirsFixed, filesFixed, err
 }
 
 func randomHex(n int) string {

@@ -180,6 +180,7 @@ func (s *Server) Routes() http.Handler {
 	protected.HandleFunc("POST /api/instances/{id}/filestore/inspect", s.handleFilestoreInspect)
 	protected.HandleFunc("POST /api/instances/{id}/filestore/restore-apply", s.handleFilestoreRestoreApply)
 	protected.HandleFunc("DELETE /api/instances/{id}/filestore/staging/{stagingId}", s.handleFilestoreDiscardStaging)
+	protected.HandleFunc("POST /api/instances/{id}/filestore/fix-permissions", s.handleFilestoreFixPermissions)
 	protected.HandleFunc("GET /api/backups/{id}/download", s.handleDownloadBackup)
 	protected.HandleFunc("POST /api/backups/{id}/restore", s.handleRestoreBackup)
 	protected.HandleFunc("POST /api/backups/upload-restore", s.handleUploadRestoreBackup)

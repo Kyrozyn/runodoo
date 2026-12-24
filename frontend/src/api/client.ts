@@ -522,6 +522,14 @@ export const api = {
       `/api/instances/${encodeURIComponent(instanceId)}/filestore/staging/${encodeURIComponent(stagingId)}`,
       { method: 'DELETE' }
     ),
+  filestoreFixPermissions: (instanceId: string, db = '') =>
+    request<{ ok: boolean; dirsFixed: number; filesFixed: number }>(
+      `/api/instances/${encodeURIComponent(instanceId)}/filestore/fix-permissions`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ db }),
+      }
+    ),
   downloadBackupUrl: (id: string) => `/api/backups/${id}/download?token=${encodeURIComponent(getToken() || '')}`,
   restoreBackup: (
     id: string,

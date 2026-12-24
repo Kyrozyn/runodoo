@@ -13,6 +13,7 @@ import {
   Loader2,
   RefreshCw,
   Search,
+  ShieldCheck,
   Trash2,
   Upload,
 } from 'lucide-react'
@@ -231,6 +232,20 @@ export function FilestoreTab({
     }
   }
 
+  const handleFixPermissions = async (dbName = '') => {
+    setBusy('fix-perm')
+    try {
+      const res = await api.filestoreFixPermissions(instanceId, dbName)
+      notify(
+        `Permissions diperbaiki${dbName ? ` untuk "${dbName}"` : ''} (${res.dirsFixed.toLocaleString()} folder, ${res.filesFixed.toLocaleString()} file).`
+      )
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Gagal memperbaiki permissions', 'error')
+    } finally {
+      setBusy(null)
+    }
+  }
+
   const handleApplyRestore = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!restoreInspect || !restoreTargetDb.trim()) return
@@ -285,6 +300,16 @@ export function FilestoreTab({
               className="inline-flex items-center gap-1.5 rounded-lg bg-[#714B67] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#5f3d57] cursor-pointer"
             >
               <ArchiveRestore className="h-3.5 w-3.5" /> Restore Filestore (Auto-Detect)
+            </button>
+            <button
+              type="button"
+              disabled={busy !== null}
+              onClick={() => handleFixPermissions(selectedDb)}
+              title="Perbaiki permission (chmod/chown) filestore agar bisa dibaca & ditulis oleh container Odoo"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-700 hover:bg-emerald-100 disabled:opacity-60 cursor-pointer"
+            >
+              {busy === 'fix-perm' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ShieldCheck className="h-3.5 w-3.5" />}
+              {busy === 'fix-perm' ? 'Fixing...' : 'Fix Permissions'}
             </button>
             <button
               type="button"
