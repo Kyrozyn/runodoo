@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react'
+﻿import React, { useEffect, useRef, useState } from 'react'
 import {
   AlertCircle,
   ArchiveRestore,
@@ -255,8 +255,8 @@ export function FilestoreTab({
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h3 className="flex items-center gap-2 text-base font-semibold text-slate-900">
-              <HardDrive className="h-4 w-4 text-brand" />
-              Filestore Manager — {instanceName}
+              <HardDrive className="h-4 w-4 text-[#714B67]" />
+              Filestore Manager â€” {instanceName}
             </h3>
             <p className="text-xs text-slate-500">
               Kelola attachment Odoo di <code>/var/lib/odoo/filestore/&lt;database&gt;/</code> atau restore arsip filestore (<code>.zip</code> / <code>.tar.gz</code>) dengan deteksi otomatis.
@@ -271,7 +271,7 @@ export function FilestoreTab({
                 setRestoreInspect(null)
                 setShowRestore(true)
               }}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-brand px-3.5 py-2 text-xs font-semibold text-white hover:bg-brand-hover cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#714B67] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#5f3d57] cursor-pointer"
             >
               <ArchiveRestore className="h-3.5 w-3.5" /> Restore Filestore (Auto-Detect)
             </button>
@@ -305,19 +305,19 @@ export function FilestoreTab({
                   onClick={() => setSelectedDb(db.name)}
                   className={`rounded-lg border p-3 transition cursor-pointer ${
                     isSelected
-                      ? 'border-brand bg-purple-50/40 ring-1 ring-brand/20'
+                      ? 'border-[#714B67] bg-purple-50/40 ring-1 ring-[#714B67]/20'
                       : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/50'
                   }`}
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5 text-sm font-semibold text-slate-900 truncate">
-                        <Database className="h-3.5 w-3.5 shrink-0 text-brand" />
+                        <Database className="h-3.5 w-3.5 shrink-0 text-[#714B67]" />
                         <span className="truncate">{db.name}</span>
                       </div>
                       <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
                         <span>{formatBytes(db.sizeBytes)}</span>
-                        <span>•</span>
+                        <span>â€¢</span>
                         <span>{db.fileCount.toLocaleString()} files</span>
                         {!db.hasDb && (
                           <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-800">
@@ -368,7 +368,7 @@ export function FilestoreTab({
               <button
                 type="button"
                 onClick={() => loadDir(selectedDb, '')}
-                className="rounded px-1.5 py-0.5 hover:bg-slate-200/70 text-brand font-semibold cursor-pointer"
+                className="rounded px-1.5 py-0.5 hover:bg-slate-200/70 text-[#714B67] font-semibold cursor-pointer"
               >
                 filestore/{selectedDb}
               </button>
@@ -445,7 +445,7 @@ export function FilestoreTab({
                 <span className="font-mono">{uploadProgress.pct.toFixed(1)}%</span>
               </div>
               <div className="h-1.5 w-full overflow-hidden rounded-full bg-indigo-200">
-                <div className="h-full bg-brand transition-all duration-150" style={{ width: `${uploadProgress.pct}%` }} />
+                <div className="h-full bg-[#714B67] transition-all duration-150" style={{ width: `${uploadProgress.pct}%` }} />
               </div>
             </div>
           )}
@@ -501,7 +501,7 @@ export function FilestoreTab({
                               setSearch('')
                               loadDir(selectedDb, entry.path)
                             }}
-                            className="inline-flex items-center gap-2 font-mono font-semibold text-slate-800 hover:text-brand cursor-pointer"
+                            className="inline-flex items-center gap-2 font-mono font-semibold text-slate-800 hover:text-[#714B67] cursor-pointer"
                           >
                             <Folder className="h-4 w-4 text-amber-500 shrink-0" />
                             <span>{entry.name}</span>
@@ -514,10 +514,10 @@ export function FilestoreTab({
                         )}
                       </td>
                       <td className="px-4 py-2.5 font-mono text-slate-500">
-                        {entry.isDir ? '—' : formatBytes(entry.size)}
+                        {entry.isDir ? 'â€”' : formatBytes(entry.size)}
                       </td>
                       <td className="px-4 py-2.5 text-slate-500">
-                        {entry.modTime ? new Date(entry.modTime).toLocaleString() : '—'}
+                        {entry.modTime ? new Date(entry.modTime).toLocaleString() : 'â€”'}
                       </td>
                       <td className="px-4 py-2.5 text-right space-x-1">
                         <a
@@ -578,7 +578,7 @@ export function FilestoreTab({
             <button
               type="submit"
               disabled={busy === 'mkdir' || !newFolderName.trim()}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-brand px-4 py-2 text-xs font-semibold text-white disabled:opacity-60 cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#714B67] px-4 py-2 text-xs font-semibold text-white disabled:opacity-60 cursor-pointer"
             >
               {busy === 'mkdir' && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
               Buat Folder
@@ -613,7 +613,7 @@ export function FilestoreTab({
                 <span className="font-mono">{inspectProgress.pct.toFixed(1)}%</span>
               </div>
               <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200">
-                <div className="h-full bg-brand transition-all duration-150" style={{ width: `${inspectProgress.pct}%` }} />
+                <div className="h-full bg-[#714B67] transition-all duration-150" style={{ width: `${inspectProgress.pct}%` }} />
               </div>
               <div className="text-[11px] text-slate-500 font-mono">
                 {formatBytes(inspectProgress.loaded)} / {formatBytes(inspectProgress.total)}
@@ -639,7 +639,7 @@ export function FilestoreTab({
                   ) : (
                     <>
                       <AlertCircle className="h-4 w-4 text-amber-600 shrink-0" />
-                      <span>Struktur Bucket Hex (00–ff) Tidak Terdeteksi</span>
+                      <span>Struktur Bucket Hex (00â€“ff) Tidak Terdeteksi</span>
                     </>
                   )}
                 </div>
@@ -692,7 +692,7 @@ export function FilestoreTab({
                         onClick={() => setRestoreTargetDb(d.name)}
                         className={`rounded border px-2 py-0.5 text-[11px] font-medium cursor-pointer ${
                           restoreTargetDb.trim() === d.name
-                            ? 'border-brand bg-purple-50 text-brand'
+                            ? 'border-[#714B67] bg-purple-50 text-[#714B67]'
                             : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'
                         }`}
                       >
@@ -719,7 +719,7 @@ export function FilestoreTab({
                     onChange={() => setRestoreMode('merge')}
                   />
                   <span>
-                    <strong>Merge (Default — Aman)</strong> — menggabungkan file baru dan menimpa file yang sama tanpa menghapus file lama lainnya.
+                    <strong>Merge (Default â€” Aman)</strong> â€” menggabungkan file baru dan menimpa file yang sama tanpa menghapus file lama lainnya.
                   </span>
                 </label>
                 <label className="flex items-start gap-2 cursor-pointer">
@@ -731,7 +731,7 @@ export function FilestoreTab({
                     onChange={() => setRestoreMode('replace')}
                   />
                   <span>
-                    <strong>Replace</strong> — menghapus seluruh filestore lama pada database target lalu menggantinya dengan isi arsip ini.
+                    <strong>Replace</strong> â€” menghapus seluruh filestore lama pada database target lalu menggantinya dengan isi arsip ini.
                   </span>
                 </label>
               </div>
@@ -750,7 +750,7 @@ export function FilestoreTab({
             <button
               type="submit"
               disabled={!restoreInspect || !restoreTargetDb.trim() || busy !== null}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-brand px-4 py-2 text-xs font-semibold text-white hover:bg-brand-hover disabled:opacity-50 cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#714B67] px-4 py-2 text-xs font-semibold text-white hover:bg-[#5f3d57] disabled:opacity-50 cursor-pointer"
             >
               {busy === 'restore-apply' && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
               {busy === 'restore-apply' ? 'Restoring Filestore...' : 'Confirm Restore Filestore'}
