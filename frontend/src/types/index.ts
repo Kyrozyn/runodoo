@@ -285,6 +285,43 @@ export interface MDNSStatus {
   hosts: string[]
 }
 
+export interface FilestoreDBSummary {
+  name: string
+  exists: boolean
+  hasDb: boolean
+  sizeBytes: number
+  fileCount: number
+}
+
+export interface FilestoreEntry {
+  name: string
+  path: string
+  isDir: boolean
+  size: number
+  modTime: string
+}
+
+export interface FilestoreInspectResult {
+  stagingId: string
+  fileName: string
+  archiveFormat: 'zip' | 'tar.gz'
+  detectedPath: string
+  detectedDbName: string
+  isOdooFilestore: boolean
+  hexBuckets: number
+  fileCount: number
+  totalSize: number
+  sampleFiles: string[]
+}
+
+export interface FilestoreRestoreResult {
+  targetDb: string
+  mode: 'merge' | 'replace'
+  detectedPath: string
+  restoredFiles: number
+  restoredBytes: number
+  targetDir: string
+}
 export interface SystemInfo {
   hostname: string
   osPretty: string

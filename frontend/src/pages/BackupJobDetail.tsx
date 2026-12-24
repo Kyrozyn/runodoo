@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { AlertCircle, AlertTriangle, ArrowLeft, Ban, CheckCircle2, Clock, Database, FileText, Gauge, Loader2, Timer } from 'lucide-react'
+import { AlertCircle, AlertTriangle, ArrowLeft, Ban, CheckCircle2, Clock, Database, Eraser, FileText, Gauge, Loader2, Timer, Trash2 } from 'lucide-react'
 import { api } from '../api/client'
 import type { BackupJob } from '../types'
 import { formatBytes } from '../components/UI'
@@ -149,6 +149,26 @@ export function BackupJobDetail({
               >
                 {cancelling ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Ban className="h-3.5 w-3.5" />}
                 {cancelling ? 'Cancelling...' : 'Batalkan Paksa'}
+              </button>
+            )}
+            {(job.status === 'completed' || job.status === 'failed' || job.status === 'cancelled') && (
+              <button
+                type="button"
+                disabled={cancelling}
+                onClick={async () => {
+                  if (!confirm('Hapus riwayat job ini?')) return
+                  setCancelling(true)
+                  try {
+                    await api.deleteBackupJob(job.id)
+                    onBack()
+                  } catch (err) {
+                    setError(err instanceof Error ? err.message : 'Failed deleting job')
+                    setCancelling(false)
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1 text-xs font-medium text-slate-700 hover:bg-rose-50 hover:text-rose-700 hover:border-rose-200 disabled:opacity-60 cursor-pointer"
+              >
+                <Trash2 className="h-3.5 w-3.5" /> Hapus Riwayat
               </button>
             )}
           </div>
@@ -372,7 +392,28 @@ export function BackupJobDetail({
                 <FileText className="h-3.5 w-3.5 text-slate-400" />
                 <span>Restore Activity Log</span>
               </div>
-              <span className="text-[11px] text-slate-500">{job.logs?.length || 0} lines</span>
+              <div className="flex items-center gap-3">
+                <span className="text-[11px] text-slate-500">{job.logs?.length || 0} lines</span>
+                {(job.status === 'completed' || job.status === 'failed' || job.status === 'cancelled') &&
+                  job.logs &&
+                  job.logs.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        if (!confirm('Kosongkan isi log pada riwayat job ini?')) return
+                        try {
+                          const updated = await api.clearBackupJobLogs(job.id)
+                          setJob(updated)
+                        } catch (err) {
+                          setError(err instanceof Error ? err.message : 'Failed clearing logs')
+                        }
+                      }}
+                      className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-[11px] font-medium text-slate-300 hover:bg-slate-800 hover:text-white cursor-pointer"
+                    >
+                      <Eraser className="h-3 w-3" /> Clear Logs
+                    </button>
+                  )}
+              </div>
             </div>
             <div className="max-h-96 overflow-y-auto p-4 font-mono text-xs leading-relaxed space-y-0.5">
               {(!job.logs || job.logs.length === 0) && (

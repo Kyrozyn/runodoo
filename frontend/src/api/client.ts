@@ -11,6 +11,10 @@ import type {
   DatabaseInfo,
   DeployProgress,
   DiskBenchmark,
+  FilestoreDBSummary,
+  FilestoreEntry,
+  FilestoreInspectResult,
+  FilestoreRestoreResult,
   MDNSStatus,
   OdooInstance,
   OdooVersionInfo,
@@ -449,7 +453,75 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ action, confirmInstanceName }),
     }),
-  clearBackupJobs: () => request<{ ok: boolean }>('/api/backup-jobs', { method: 'DELETE' }),
+  clearBackupJobs: (instanceId?: string) =>
+    request<{ ok: boolean }>(
+      instanceId ? `/api/backup-jobs?instanceId=${encodeURIComponent(instanceId)}` : '/api/backup-jobs',
+      { method: 'DELETE' }
+    ),
+  deleteBackupJob: (id: string) =>
+    request<{ ok: boolean }>(`/api/backup-jobs/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  clearBackupJobLogs: (id: string) =>
+    request<BackupJob>(`/api/backup-jobs/${encodeURIComponent(id)}/logs`, { method: 'DELETE' }),
+
+  // Filestore File Manager & Auto-Detect Restore
+  filestoreDatabases: (instanceId: string) =>
+    request<FilestoreDBSummary[]>(`/api/instances/${encodeURIComponent(instanceId)}/filestore/databases`),
+  filestoreList: (instanceId: string, db: string, path = '') =>
+    request<{ db: string; path: string; entries: FilestoreEntry[] }>(
+      `/api/instances/${encodeURIComponent(instanceId)}/filestore/list?db=${encodeURIComponent(db)}&path=${encodeURIComponent(path)}`
+    ),
+  filestoreMkdir: (instanceId: string, db: string, path: string, name: string) =>
+    request<{ ok: boolean; path: string }>(`/api/instances/${encodeURIComponent(instanceId)}/filestore/mkdir`, {
+      method: 'POST',
+      body: JSON.stringify({ db, path, name }),
+    }),
+  filestoreUpload: (
+    instanceId: string,
+    db: string,
+    path: string,
+    files: File[],
+    onProgress?: (p: UploadProgress) => void
+  ) => {
+    const fd = new FormData()
+    fd.append('db', db)
+    fd.append('path', path)
+    files.forEach((f) => fd.append('files', f))
+    return uploadFormDataWithProgress<{ ok: boolean; uploaded: number; totalBytes: number }>(
+      `/api/instances/${encodeURIComponent(instanceId)}/filestore/upload`,
+      fd,
+      onProgress
+    )
+  },
+  filestoreDownloadUrl: (instanceId: string, db: string, path = '') =>
+    `/api/instances/${encodeURIComponent(instanceId)}/filestore/download?db=${encodeURIComponent(db)}&path=${encodeURIComponent(path)}&token=${encodeURIComponent(getToken() || '')}`,
+  filestoreDelete: (instanceId: string, db: string, path = '') =>
+    request<{ ok: boolean }>(
+      `/api/instances/${encodeURIComponent(instanceId)}/filestore/entry?db=${encodeURIComponent(db)}&path=${encodeURIComponent(path)}`,
+      { method: 'DELETE' }
+    ),
+  filestoreInspect: (
+    instanceId: string,
+    file: File,
+    onProgress?: (p: UploadProgress) => void
+  ) => {
+    const fd = new FormData()
+    fd.append('file', file)
+    return uploadFormDataWithProgress<FilestoreInspectResult>(
+      `/api/instances/${encodeURIComponent(instanceId)}/filestore/inspect`,
+      fd,
+      onProgress
+    )
+  },
+  filestoreRestoreApply: (instanceId: string, stagingId: string, targetDb: string, mode: 'merge' | 'replace') =>
+    request<FilestoreRestoreResult>(`/api/instances/${encodeURIComponent(instanceId)}/filestore/restore-apply`, {
+      method: 'POST',
+      body: JSON.stringify({ stagingId, targetDb, mode }),
+    }),
+  filestoreDiscardStaging: (instanceId: string, stagingId: string) =>
+    request<{ ok: boolean }>(
+      `/api/instances/${encodeURIComponent(instanceId)}/filestore/staging/${encodeURIComponent(stagingId)}`,
+      { method: 'DELETE' }
+    ),
   downloadBackupUrl: (id: string) => `/api/backups/${id}/download?token=${encodeURIComponent(getToken() || '')}`,
   restoreBackup: (
     id: string,

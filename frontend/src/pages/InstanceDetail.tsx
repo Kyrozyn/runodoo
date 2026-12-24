@@ -10,6 +10,7 @@ import {
   Database,
   ExternalLink,
   FileCode,
+  FolderOpen,
   Globe,
   Loader2,
   Package,
@@ -36,10 +37,11 @@ import { RestoreIndexOptions, RestoreParallelOptions, type IndexSkipState } from
 import { ContainerTerminal } from '../components/ContainerTerminal'
 import { MonitoringTab } from '../components/MonitoringTab'
 import { DatabaseManagerTab } from '../components/DatabaseManagerTab'
+import { FilestoreTab } from '../components/FilestoreTab'
 import { ContainerLimitsCard } from '../components/ContainerLimitsCard'
 import { copyToClipboard } from '../utils/clipboard'
 
-type Tab = 'overview' | 'domains' | 'databases' | 'addons' | 'python' | 'config' | 'limits' | 'monitoring' | 'logs' | 'terminal'
+type Tab = 'overview' | 'domains' | 'databases' | 'filestore' | 'addons' | 'python' | 'config' | 'limits' | 'monitoring' | 'logs' | 'terminal'
 
 export function InstanceDetail({
   instanceId,
@@ -564,6 +566,7 @@ export function InstanceDetail({
     { id: 'overview', label: 'Overview', icon: <RefreshCw className="h-4 w-4" /> },
     { id: 'domains', label: 'HTTP & Domains', icon: <Globe className="h-4 w-4" /> },
     { id: 'databases', label: 'Databases', icon: <Database className="h-4 w-4" /> },
+    { id: 'filestore', label: 'Filestore', icon: <FolderOpen className="h-4 w-4" /> },
     { id: 'addons', label: 'Addons', icon: <Puzzle className="h-4 w-4" /> },
     { id: 'python', label: 'Python Libs', icon: <Package className="h-4 w-4" /> },
     { id: 'config', label: 'odoo.conf', icon: <FileCode className="h-4 w-4" /> },
@@ -1552,13 +1555,38 @@ export function InstanceDetail({
                 Riwayat job restore untuk instance ini (selesai maupun gagal) beserta detail progres &amp; log.
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => loadRestoreJobs(inst.id)}
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
-            >
-              <RefreshCw className="h-3 w-3" /> Refresh
-            </button>
+            <div className="flex items-center gap-2">
+              {restoreJobs.some((j) => j.status === 'completed' || j.status === 'failed' || j.status === 'cancelled') && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    if (!confirm('Hapus semua riwayat restore yang sudah selesai / gagal / dibatalkan untuk instance ini?')) return
+                    try {
+                      await api.clearBackupJobs(inst.id)
+                      setRestoreJob((prev) =>
+                        prev && (prev.status === 'completed' || prev.status === 'failed' || prev.status === 'cancelled')
+                          ? null
+                          : prev
+                      )
+                      await loadRestoreJobs(inst.id)
+                      notify('Riwayat restore yang selesai/gagal telah dibersihkan.')
+                    } catch (err) {
+                      notify(err instanceof Error ? err.message : 'Gagal membersihkan riwayat restore', 'error')
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs font-medium text-rose-700 hover:bg-rose-100 cursor-pointer"
+                >
+                  <Trash2 className="h-3 w-3" /> Clear Finished
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => loadRestoreJobs(inst.id)}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                <RefreshCw className="h-3 w-3" /> Refresh
+              </button>
+            </div>
           </div>
 
           <div className="divide-y divide-slate-100">
@@ -1598,15 +1626,36 @@ export function InstanceDetail({
                     <span className="ml-2 text-slate-400">• {new Date(j.createdAt).toLocaleString()}</span>
                   </div>
                 </div>
-                {onOpenJob && (
-                  <button
-                    type="button"
-                    onClick={() => onOpenJob(j.id)}
-                    className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer shrink-0"
-                  >
-                    View Logs &amp; Details
-                  </button>
-                )}
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {onOpenJob && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenJob(j.id)}
+                      className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+                    >
+                      View Logs &amp; Details
+                    </button>
+                  )}
+                  {(j.status === 'completed' || j.status === 'failed' || j.status === 'cancelled') && (
+                    <button
+                      type="button"
+                      title="Hapus riwayat job ini"
+                      onClick={async () => {
+                        if (!confirm(`Hapus riwayat restore "${j.dbName}"?`)) return
+                        try {
+                          await api.deleteBackupJob(j.id)
+                          setRestoreJob((prev) => (prev?.id === j.id ? null : prev))
+                          await loadRestoreJobs(inst.id)
+                        } catch (err) {
+                          notify(err instanceof Error ? err.message : 'Gagal menghapus riwayat', 'error')
+                        }
+                      }}
+                      className="rounded-lg border border-slate-200 p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 hover:border-rose-200 cursor-pointer"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
               </div>
             ))}
             {restoreJobs.length === 0 && (
@@ -1619,6 +1668,10 @@ export function InstanceDetail({
         </>
         )}
         </div>
+      )}
+
+      {tab === 'filestore' && (
+        <FilestoreTab instanceId={inst.id} instanceName={inst.name} notify={notify} />
       )}
 
       {tab === 'addons' && (

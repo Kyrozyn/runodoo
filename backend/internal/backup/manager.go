@@ -308,16 +308,68 @@ func (m *Manager) EnqueueExternalJob(job models.BackupJob, fn func(ctx context.C
 
 // ClearFinishedJobs removes completed and failed jobs from state.
 func (m *Manager) ClearFinishedJobs() error {
+	return m.ClearFinishedJobsForInstance("")
+}
+
+// ClearFinishedJobsForInstance removes completed/failed/cancelled jobs, optionally scoped to one instance.
+func (m *Manager) ClearFinishedJobsForInstance(instanceID string) error {
 	return m.store.Update(func(s *models.State) error {
 		kept := make([]models.BackupJob, 0, len(s.BackupJobs))
 		for _, j := range s.BackupJobs {
-			if j.Status == models.BackupJobQueued || j.Status == models.BackupJobRunning || j.Status == models.BackupJobAwaitingAction {
+			isActive := j.Status == models.BackupJobQueued || j.Status == models.BackupJobRunning || j.Status == models.BackupJobAwaitingAction
+			if isActive || (instanceID != "" && j.InstanceID != instanceID) {
 				kept = append(kept, j)
 			}
 		}
 		s.BackupJobs = kept
 		return nil
 	})
+}
+
+// DeleteJob removes a single finished/failed/cancelled backup or restore job from history.
+func (m *Manager) DeleteJob(jobID string) error {
+	return m.store.Update(func(s *models.State) error {
+		kept := make([]models.BackupJob, 0, len(s.BackupJobs))
+		found := false
+		for _, j := range s.BackupJobs {
+			if j.ID == jobID {
+				found = true
+				if j.Status == models.BackupJobQueued || j.Status == models.BackupJobRunning || j.Status == models.BackupJobAwaitingAction {
+					return fmt.Errorf("cannot delete an active job; cancel it first")
+				}
+				continue
+			}
+			kept = append(kept, j)
+		}
+		if !found {
+			return fmt.Errorf("backup job not found")
+		}
+		s.BackupJobs = kept
+		return nil
+	})
+}
+
+// ClearJobLogs clears the log lines of a finished/failed/cancelled job while keeping its history record.
+func (m *Manager) ClearJobLogs(jobID string) (*models.BackupJob, error) {
+	var updated models.BackupJob
+	err := m.store.Update(func(s *models.State) error {
+		for i := range s.BackupJobs {
+			if s.BackupJobs[i].ID == jobID {
+				st := s.BackupJobs[i].Status
+				if st == models.BackupJobQueued || st == models.BackupJobRunning {
+					return fmt.Errorf("cannot clear logs while job is still running")
+				}
+				s.BackupJobs[i].Logs = nil
+				updated = s.BackupJobs[i]
+				return nil
+			}
+		}
+		return fmt.Errorf("backup job not found")
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &updated, nil
 }
 
 func (m *Manager) enqueueJob(job models.BackupJob) error {

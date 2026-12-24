@@ -23,6 +23,7 @@ import (
 	"github.com/runodoo/runodoo/internal/config"
 	"github.com/runodoo/runodoo/internal/database"
 	"github.com/runodoo/runodoo/internal/docker"
+	"github.com/runodoo/runodoo/internal/filestore"
 	"github.com/runodoo/runodoo/internal/models"
 	"github.com/runodoo/runodoo/internal/monitoring"
 	"github.com/runodoo/runodoo/internal/odoo"
@@ -44,6 +45,7 @@ type Server struct {
 	addons      *addons.Manager
 	proxy       *proxy.Manager
 	backup      *backup.Manager
+	filestore   *filestore.Manager
 	monitoring  *monitoring.Manager
 	pgadmin     *pgadmin.Manager
 }
@@ -72,6 +74,7 @@ func NewServer(
 		addons:      adm,
 		proxy:       pm,
 		backup:      bm,
+		filestore:   filestore.NewManager(cfg.InstancesDir(), cfg.DataDir),
 		monitoring:  mm,
 		pgadmin:     pgm,
 	}
@@ -164,6 +167,19 @@ func (s *Server) Routes() http.Handler {
 	protected.HandleFunc("POST /api/backup-jobs/{id}/cancel", s.handleCancelBackupJob)
 	protected.HandleFunc("POST /api/backup-jobs/{id}/resolve-mismatch", s.handleResolveBackupJobMismatch)
 	protected.HandleFunc("DELETE /api/backup-jobs", s.handleClearBackupJobs)
+	protected.HandleFunc("DELETE /api/backup-jobs/{id}", s.handleDeleteBackupJob)
+	protected.HandleFunc("DELETE /api/backup-jobs/{id}/logs", s.handleClearBackupJobLogs)
+
+	// Filestore File Manager & Auto-Detect Restore
+	protected.HandleFunc("GET /api/instances/{id}/filestore/databases", s.handleFilestoreDatabases)
+	protected.HandleFunc("GET /api/instances/{id}/filestore/list", s.handleFilestoreList)
+	protected.HandleFunc("POST /api/instances/{id}/filestore/mkdir", s.handleFilestoreMkdir)
+	protected.HandleFunc("POST /api/instances/{id}/filestore/upload", s.handleFilestoreUpload)
+	protected.HandleFunc("GET /api/instances/{id}/filestore/download", s.handleFilestoreDownload)
+	protected.HandleFunc("DELETE /api/instances/{id}/filestore/entry", s.handleFilestoreDelete)
+	protected.HandleFunc("POST /api/instances/{id}/filestore/inspect", s.handleFilestoreInspect)
+	protected.HandleFunc("POST /api/instances/{id}/filestore/restore-apply", s.handleFilestoreRestoreApply)
+	protected.HandleFunc("DELETE /api/instances/{id}/filestore/staging/{stagingId}", s.handleFilestoreDiscardStaging)
 	protected.HandleFunc("GET /api/backups/{id}/download", s.handleDownloadBackup)
 	protected.HandleFunc("POST /api/backups/{id}/restore", s.handleRestoreBackup)
 	protected.HandleFunc("POST /api/backups/upload-restore", s.handleUploadRestoreBackup)
@@ -1711,11 +1727,39 @@ func (s *Server) handleResolveBackupJobMismatch(w http.ResponseWriter, r *http.R
 }
 
 func (s *Server) handleClearBackupJobs(w http.ResponseWriter, r *http.Request) {
-	if err := s.backup.ClearFinishedJobs(); err != nil {
+	instanceID := strings.TrimSpace(r.URL.Query().Get("instanceId"))
+	if err := s.backup.ClearFinishedJobsForInstance(instanceID); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) handleDeleteBackupJob(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if err := s.backup.DeleteJob(id); err != nil {
+		if strings.Contains(err.Error(), "not found") {
+			writeErr(w, http.StatusNotFound, err.Error())
+			return
+		}
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) handleClearBackupJobLogs(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	job, err := s.backup.ClearJobLogs(id)
+	if err != nil {
+		if strings.Contains(err.Error(), "not found") {
+			writeErr(w, http.StatusNotFound, err.Error())
+			return
+		}
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, job)
 }
 
 func (s *Server) handleCreateBackup(w http.ResponseWriter, r *http.Request) {
