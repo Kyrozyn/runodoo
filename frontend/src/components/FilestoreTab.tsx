@@ -34,6 +34,8 @@ export function FilestoreTab({
   const [curPath, setCurPath] = useState('')
   const [entries, setEntries] = useState<FilestoreEntry[]>([])
   const [search, setSearch] = useState('')
+  const [page, setPage] = useState(1)
+  const [pageSize, setPageSize] = useState<10 | 50 | 100>(10)
   const [loadingDbs, setLoadingDbs] = useState(true)
   const [loadingDir, setLoadingDir] = useState(false)
   const [busy, setBusy] = useState<string | null>(null)
@@ -109,6 +111,15 @@ export function FilestoreTab({
   const filteredEntries = search.trim()
     ? entries.filter((e) => e.name.toLowerCase().includes(search.trim().toLowerCase()))
     : entries
+
+  const totalPages = Math.max(1, Math.ceil(filteredEntries.length / pageSize))
+  const safePage = Math.min(page, totalPages)
+  const startIdx = (safePage - 1) * pageSize
+  const pagedEntries = filteredEntries.slice(startIdx, startIdx + pageSize)
+
+  useEffect(() => {
+    setPage(1)
+  }, [selectedDb, curPath, search, pageSize])
 
   const breadcrumbs = curPath ? curPath.split('/').filter(Boolean) : []
 
@@ -491,7 +502,7 @@ export function FilestoreTab({
                     </td>
                   </tr>
                 ) : (
-                  filteredEntries.map((entry) => (
+                  pagedEntries.map((entry) => (
                     <tr key={entry.path} className="hover:bg-slate-50">
                       <td className="px-4 py-2.5">
                         {entry.isDir ? (
@@ -547,6 +558,52 @@ export function FilestoreTab({
               </tbody>
             </table>
           </div>
+
+          {!loadingDir && filteredEntries.length > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 bg-slate-50/70 px-4 py-2.5 text-xs text-slate-600">
+              <div className="flex items-center gap-2">
+                <span>
+                  Showing <strong>{startIdx + 1}</strong>–<strong>{Math.min(startIdx + pageSize, filteredEntries.length)}</strong> of{' '}
+                  <strong>{filteredEntries.length.toLocaleString()}</strong> items
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-3">
+                <label className="inline-flex items-center gap-1.5">
+                  <span>Per page:</span>
+                  <select
+                    value={pageSize}
+                    onChange={(e) => setPageSize(Number(e.target.value) as 10 | 50 | 100)}
+                    className="rounded-md border border-slate-300 bg-white px-2 py-1 text-xs text-slate-700"
+                  >
+                    <option value={10}>10</option>
+                    <option value={50}>50</option>
+                    <option value={100}>100</option>
+                  </select>
+                </label>
+                <div className="inline-flex items-center gap-1">
+                  <button
+                    type="button"
+                    disabled={safePage <= 1}
+                    onClick={() => setPage((p) => Math.max(1, p - 1))}
+                    className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50 cursor-pointer"
+                  >
+                    Prev
+                  </button>
+                  <span className="px-2 font-mono text-[11px] text-slate-600">
+                    {safePage} / {totalPages}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={safePage >= totalPages}
+                    onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                    className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50 cursor-pointer"
+                  >
+                    Next
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
