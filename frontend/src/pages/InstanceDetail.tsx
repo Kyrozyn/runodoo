@@ -2089,7 +2089,7 @@ export function InstanceDetail({
                               </td>
                             </tr>
                           )
-                        }}
+                        })}
                         {pageRows.length === 0 && (
                           <tr>
                             <td colSpan={5} className="px-4 py-6 text-center text-xs text-slate-500">
