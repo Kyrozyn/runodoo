@@ -198,7 +198,7 @@ export function MonitoringTab({
   const handleUninstall = async () => {
     if (
       !confirm(
-        `Hapus seluruh stack monitoring untuk "${instance.name}" (${status?.config.prometheusContainer}, ${status?.config.grafanaContainer}, ${status?.config.pgExporterContainer}) beserta datanya?`
+        `Remove the entire monitoring stack for "${instance.name}" (${status?.config.prometheusContainer}, ${status?.config.grafanaContainer}, ${status?.config.pgExporterContainer}) along with its data?`
       )
     ) {
       return
@@ -324,11 +324,11 @@ export function MonitoringTab({
           <div>
             <h3 className="text-base font-bold text-slate-900">Install Advanced Monitoring for {instance.name}</h3>
             <p className="text-xs text-slate-500 mt-0.5">
-              Menginstall stack khusus untuk <strong>{instance.name}</strong> (
+              Installs a dedicated stack for <strong>{instance.name}</strong> (
               <code className="bg-slate-100 px-1 rounded">runodoo-prom-{instance.name}</code>,{' '}
               <code className="bg-slate-100 px-1 rounded">runodoo-grafana-{instance.name}</code>,{' '}
               <code className="bg-slate-100 px-1 rounded">runodoo-loki-{instance.name}</code>, dan{' '}
-              <code className="bg-slate-100 px-1 rounded">runodoo-pgexp-{instance.name}</code>) dengan 3 dashboard otomatis:
+              <code className="bg-slate-100 px-1 rounded">runodoo-pgexp-{instance.name}</code>) with 3 auto-provisioned dashboards:
               <strong> Odoo Apps</strong>, <strong>PostgreSQL</strong>, &amp; <strong>Odoo/PostgreSQL Logs</strong>.
             </p>
           </div>
@@ -347,7 +347,7 @@ export function MonitoringTab({
           </div>
           <div>
             <label className="mb-1 block text-xs font-medium text-slate-700">
-              Grafana Admin Password <span className="text-slate-400">(kosong = auto-generate)</span>
+              Grafana Admin Password <span className="text-slate-400">(blank = auto-generate)</span>
             </label>
             <input
               type="text"
@@ -400,7 +400,7 @@ export function MonitoringTab({
 
         {installProgress?.status === 'failed' && installProgress.error && (
           <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
-            <strong>Install gagal:</strong> {installProgress.error}
+            <strong>Install failed:</strong> {installProgress.error}
           </div>
         )}
 
@@ -545,7 +545,7 @@ export function MonitoringTab({
             </div>
           ) : (
             <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg p-2.5">
-              Belum ada port atau domain yang diaktifkan untuk Grafana. Aktifkan di panel Access &amp; Domains di bawah.
+              No port or domain enabled for Grafana yet. Enable one in the Access &amp; Domains panel below.
             </p>
           )}
         </div>
@@ -714,7 +714,7 @@ export function MonitoringTab({
                     <button
                       type="button"
                       disabled={!!busy || d.domain.trim().toLowerCase().endsWith('.local')}
-                      title={d.domain.trim().toLowerCase().endsWith('.local') ? 'SSL tidak didukung untuk domain .local (HTTP saja)' : undefined}
+                      title={d.domain.trim().toLowerCase().endsWith('.local') ? 'SSL is not supported for .local domains (HTTP only)' : undefined}
                       onClick={() => handleIssueSSL(d.domain)}
                       className="rounded border border-[#714B67] px-2 py-0.5 text-[#714B67] hover:bg-purple-50 disabled:opacity-50 cursor-pointer"
                     >

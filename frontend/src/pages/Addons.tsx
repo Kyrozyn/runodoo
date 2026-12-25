@@ -170,7 +170,7 @@ export function Addons({ notify }: { notify: (msg: string, type?: 'success' | 'e
                 )}
                 <button
                   disabled={!!repoBusy || isAttached}
-                  title={isAttached ? `Detach dulu dari: ${attachedInstances.join(', ')}` : 'Delete addon repository'}
+                  title={isAttached ? `Detach first from: ${attachedInstances.join(', ')}` : 'Delete addon repository'}
                   onClick={async () => {
                     if (isAttached) return
                     setRepoBusy(`del:${repo.id}`)

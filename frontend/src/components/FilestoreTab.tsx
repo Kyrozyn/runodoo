@@ -70,7 +70,7 @@ export function FilestoreTab({
         setSelectedDb('')
       }
     } catch (err) {
-      notify(err instanceof Error ? err.message : 'Gagal memuat daftar filestore', 'error')
+      notify(err instanceof Error ? err.message : 'Failed loading filestore list', 'error')
     } finally {
       setLoadingDbs(false)
     }
@@ -87,7 +87,7 @@ export function FilestoreTab({
       setCurPath(res.path || '')
       setEntries(res.entries || [])
     } catch (err) {
-      notify(err instanceof Error ? err.message : 'Gagal membuka direktori filestore', 'error')
+      notify(err instanceof Error ? err.message : 'Failed opening filestore directory', 'error')
       setEntries([])
     } finally {
       setLoadingDir(false)
@@ -130,13 +130,13 @@ export function FilestoreTab({
     setBusy('mkdir')
     try {
       await api.filestoreMkdir(instanceId, selectedDb, curPath, newFolderName.trim())
-      notify(`Folder "${newFolderName.trim()}" dibuat.`)
+      notify(`Folder "${newFolderName.trim()}" created.`)
       setShowMkdir(false)
       setNewFolderName('')
       await loadDir(selectedDb, curPath)
       await loadDatabases(selectedDb)
     } catch (err) {
-      notify(err instanceof Error ? err.message : 'Gagal membuat folder', 'error')
+      notify(err instanceof Error ? err.message : 'Failed creating folder', 'error')
     } finally {
       setBusy(null)
     }
@@ -149,11 +149,11 @@ export function FilestoreTab({
     setUploadProgress({ loaded: 0, total: files.reduce((s, f) => s + f.size, 0), pct: 0, speedBps: 0, etaSeconds: 0 })
     try {
       const res = await api.filestoreUpload(instanceId, selectedDb, curPath, files, (p) => setUploadProgress(p))
-      notify(`${res.uploaded} file (${formatBytes(res.totalBytes)}) berhasil diupload.`)
+      notify(`${res.uploaded} file(s) (${formatBytes(res.totalBytes)}) uploaded.`)
       await loadDir(selectedDb, curPath)
       await loadDatabases(selectedDb)
     } catch (err) {
-      notify(err instanceof Error ? err.message : 'Upload file gagal', 'error')
+      notify(err instanceof Error ? err.message : 'File upload failed', 'error')
     } finally {
       setBusy(null)
       setUploadProgress(null)
@@ -163,33 +163,33 @@ export function FilestoreTab({
 
   const handleDeleteEntry = async (entry: FilestoreEntry) => {
     if (!selectedDb) return
-    const kind = entry.isDir ? 'folder beserta seluruh isinya' : 'file'
-    if (!confirm(`Hapus ${kind} "${entry.name}" dari filestore "${selectedDb}"?`)) return
+    const kind = entry.isDir ? 'folder and all its contents' : 'file'
+    if (!confirm(`Delete ${kind} "${entry.name}" from filestore "${selectedDb}"?`)) return
     setBusy(`del:${entry.path}`)
     try {
       await api.filestoreDelete(instanceId, selectedDb, entry.path)
-      notify(`"${entry.name}" dihapus.`)
+      notify(`"${entry.name}" deleted.`)
       await loadDir(selectedDb, curPath)
       await loadDatabases(selectedDb)
     } catch (err) {
-      notify(err instanceof Error ? err.message : 'Gagal menghapus', 'error')
+      notify(err instanceof Error ? err.message : 'Delete failed', 'error')
     } finally {
       setBusy(null)
     }
   }
 
   const handleDeleteWholeFilestore = async (dbName: string) => {
-    if (!confirm(`Hapus SELURUH filestore untuk database "${dbName}"? Attachment Odoo pada database ini akan hilang.`)) return
+    if (!confirm(`Delete the ENTIRE filestore for database "${dbName}"? Odoo attachments for this database will be lost.`)) return
     setBusy(`del-db:${dbName}`)
     try {
       await api.filestoreDelete(instanceId, dbName, '')
-      notify(`Filestore "${dbName}" dihapus.`)
+      notify(`Filestore "${dbName}" deleted.`)
       await loadDatabases(dbName)
       if (selectedDb === dbName) {
         await loadDir(dbName, '')
       }
     } catch (err) {
-      notify(err instanceof Error ? err.message : 'Gagal menghapus filestore', 'error')
+      notify(err instanceof Error ? err.message : 'Failed deleting filestore', 'error')
     } finally {
       setBusy(null)
     }
@@ -225,7 +225,7 @@ export function FilestoreTab({
         setRestoreTargetDb(dbs[0].name)
       }
     } catch (err) {
-      notify(err instanceof Error ? err.message : 'Gagal membaca arsip filestore', 'error')
+      notify(err instanceof Error ? err.message : 'Failed reading filestore archive', 'error')
     } finally {
       setBusy(null)
       setInspectProgress(null)
@@ -237,10 +237,10 @@ export function FilestoreTab({
     try {
       const res = await api.filestoreFixPermissions(instanceId, dbName)
       notify(
-        `Permissions diperbaiki${dbName ? ` untuk "${dbName}"` : ''} (${res.dirsFixed.toLocaleString()} folder, ${res.filesFixed.toLocaleString()} file).`
+        `Permissions fixed${dbName ? ` for "${dbName}"` : ''} (${res.dirsFixed.toLocaleString()} folder(s), ${res.filesFixed.toLocaleString()} file(s)).`
       )
     } catch (err) {
-      notify(err instanceof Error ? err.message : 'Gagal memperbaiki permissions', 'error')
+      notify(err instanceof Error ? err.message : 'Failed fixing permissions', 'error')
     } finally {
       setBusy(null)
     }
@@ -251,7 +251,7 @@ export function FilestoreTab({
     if (!restoreInspect || !restoreTargetDb.trim()) return
     const target = restoreTargetDb.trim()
     if (restoreMode === 'replace') {
-      if (!confirm(`Mode Replace akan MENGHAPUS filestore lama "${target}" sebelum mengekstrak arsip baru. Lanjutkan?`)) {
+      if (!confirm(`Replace mode will DELETE the existing filestore for "${target}" before extracting the new archive. Continue?`)) {
         return
       }
     }
@@ -259,7 +259,7 @@ export function FilestoreTab({
     try {
       const res = await api.filestoreRestoreApply(instanceId, restoreInspect.stagingId, target, restoreMode)
       notify(
-        `Filestore "${res.targetDb}" berhasil di-restore (${res.restoredFiles.toLocaleString()} file, ${formatBytes(res.restoredBytes)}, mode ${res.mode}).`
+        `Filestore "${res.targetDb}" restored (${res.restoredFiles.toLocaleString()} file(s), ${formatBytes(res.restoredBytes)}, ${res.mode} mode).`
       )
       setShowRestore(false)
       setRestoreInspect(null)
@@ -268,7 +268,7 @@ export function FilestoreTab({
       setSelectedDb(target)
       await loadDir(target, '')
     } catch (err) {
-      notify(err instanceof Error ? err.message : 'Gagal restore filestore', 'error')
+      notify(err instanceof Error ? err.message : 'Failed restoring filestore', 'error')
     } finally {
       setBusy(null)
     }
@@ -285,7 +285,7 @@ export function FilestoreTab({
               Filestore Manager â€” {instanceName}
             </h3>
             <p className="text-xs text-slate-500">
-              Kelola attachment Odoo di <code>/var/lib/odoo/filestore/&lt;database&gt;/</code> atau restore arsip filestore (<code>.zip</code> / <code>.tar.gz</code>) dengan deteksi otomatis.
+              Manage Odoo attachments in <code>/var/lib/odoo/filestore/&lt;database&gt;/</code> or restore a filestore archive (<code>.zip</code> / <code>.tar.gz</code>) with auto-detection.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -305,7 +305,7 @@ export function FilestoreTab({
               type="button"
               disabled={busy !== null}
               onClick={() => handleFixPermissions(selectedDb)}
-              title="Perbaiki permission (chmod/chown) filestore agar bisa dibaca & ditulis oleh container Odoo"
+              title="Fix filestore permissions (chmod/chown) so the Odoo container can read and write"
               className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-700 hover:bg-emerald-100 disabled:opacity-60 cursor-pointer"
             >
               {busy === 'fix-perm' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ShieldCheck className="h-3.5 w-3.5" />}
@@ -325,11 +325,11 @@ export function FilestoreTab({
         {/* DB cards */}
         {loadingDbs && dbs.length === 0 ? (
           <div className="flex items-center gap-2 text-xs text-slate-500 py-2">
-            <Loader2 className="h-4 w-4 animate-spin" /> Memuat daftar database filestore...
+            <Loader2 className="h-4 w-4 animate-spin" /> Loading filestore database list...
           </div>
         ) : dbs.length === 0 ? (
           <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50 p-4 text-center text-xs text-slate-500">
-            Belum ada database atau folder filestore untuk instance ini. Gunakan tombol <strong>Restore Filestore</strong> untuk mengunggah arsip filestore.
+            No databases or filestore folders found for this instance yet. Use the <strong>Restore Filestore</strong> button to upload a filestore archive.
           </div>
         ) : (
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
@@ -362,7 +362,7 @@ export function FilestoreTab({
                         )}
                         {!db.exists && (
                           <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-600">
-                            Kosong
+                            Empty
                           </span>
                         )}
                       </div>
@@ -378,7 +378,7 @@ export function FilestoreTab({
                         </a>
                         <button
                           type="button"
-                          title={`Hapus seluruh filestore ${db.name}`}
+                          title={`Delete entire filestore for ${db.name}`}
                           disabled={busy !== null}
                           onClick={() => handleDeleteWholeFilestore(db.name)}
                           className="rounded p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
@@ -433,7 +433,7 @@ export function FilestoreTab({
                   type="text"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Cari di folder ini..."
+                  placeholder="Search in this folder..."
                   className="w-44 rounded-lg border border-slate-300 bg-white pl-8 pr-2.5 py-1.5 text-xs"
                 />
               </div>
@@ -506,7 +506,7 @@ export function FilestoreTab({
                     className="hover:bg-slate-50 cursor-pointer"
                   >
                     <td colSpan={4} className="px-4 py-2.5 font-mono text-slate-600">
-                      .. (kembali ke folder sebelumnya)
+                      .. (back to parent folder)
                     </td>
                   </tr>
                 )}
@@ -514,7 +514,7 @@ export function FilestoreTab({
                   <tr>
                     <td colSpan={4} className="px-4 py-8 text-center text-slate-500">
                       <span className="inline-flex items-center gap-2">
-                        <Loader2 className="h-4 w-4 animate-spin" /> Memuat isi folder...
+                        <Loader2 className="h-4 w-4 animate-spin" /> Loading folder contents...
                       </span>
                     </td>
                   </tr>
@@ -522,8 +522,8 @@ export function FilestoreTab({
                   <tr>
                     <td colSpan={4} className="px-4 py-8 text-center text-slate-500">
                       {entries.length === 0
-                        ? 'Folder filestore ini masih kosong.'
-                        : 'Tidak ada file/folder yang cocok dengan pencarian.'}
+                        ? 'This filestore folder is empty.'
+                        : 'No files or folders match your search.'}
                     </td>
                   </tr>
                 ) : (
@@ -558,7 +558,7 @@ export function FilestoreTab({
                       <td className="px-4 py-2.5 text-right space-x-1">
                         <a
                           href={api.filestoreDownloadUrl(instanceId, selectedDb, entry.path)}
-                          title={entry.isDir ? 'Download folder sebagai ZIP' : 'Download file'}
+                          title={entry.isDir ? 'Download folder as ZIP' : 'Download file'}
                           className="inline-flex items-center rounded p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800"
                         >
                           <Download className="h-3.5 w-3.5" />
@@ -567,7 +567,7 @@ export function FilestoreTab({
                           type="button"
                           disabled={busy !== null}
                           onClick={() => handleDeleteEntry(entry)}
-                          title="Hapus"
+                          title="Delete"
                           className="inline-flex items-center rounded p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
                         >
                           {busy === `del:${entry.path}` ? (
@@ -633,7 +633,7 @@ export function FilestoreTab({
       )}
 
       {/* New Folder Modal */}
-      <Modal open={showMkdir} onClose={() => setShowMkdir(false)} title="Buat Folder Baru">
+      <Modal open={showMkdir} onClose={() => setShowMkdir(false)} title="Create New Folder">
         <form onSubmit={handleMkdir} className="space-y-4">
           <div>
             <label className="mb-1 block text-xs font-medium text-slate-700">
@@ -645,7 +645,7 @@ export function FilestoreTab({
               autoFocus
               value={newFolderName}
               onChange={(e) => setNewFolderName(e.target.value)}
-              placeholder="Nama folder (mis. 0a)"
+              placeholder="Folder name (e.g. 0a)"
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
             />
           </div>
@@ -663,7 +663,7 @@ export function FilestoreTab({
               className="inline-flex items-center gap-1.5 rounded-lg bg-[#714B67] px-4 py-2 text-xs font-semibold text-white disabled:opacity-60 cursor-pointer"
             >
               {busy === 'mkdir' && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-              Buat Folder
+              Create Folder
             </button>
           </div>
         </form>
@@ -674,7 +674,7 @@ export function FilestoreTab({
         <form onSubmit={handleApplyRestore} className="space-y-4">
           <div>
             <label className="mb-1 block text-xs font-medium text-slate-700">
-              Upload Arsip Filestore (<code>.zip</code>, <code>.tar.gz</code>, atau <code>.tgz</code>)
+              Upload Filestore Archive (<code>.zip</code>, <code>.tar.gz</code>, or <code>.tgz</code>)
             </label>
             <input
               type="file"
@@ -684,14 +684,14 @@ export function FilestoreTab({
               className="w-full rounded-lg border border-slate-300 p-2 text-xs disabled:opacity-60"
             />
             <p className="mt-1 text-[11px] text-slate-500">
-              RunOdoo akan otomatis memindai arsip untuk mendeteksi folder filestore Odoo (<code>00/..ff/</code>) dan nama database-nya.
+              RunOdoo will automatically scan the archive to detect the Odoo filestore folder (<code>00/..ff/</code>) and database name.
             </p>
           </div>
 
           {inspectProgress && (
             <div className="space-y-1.5 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs">
               <div className="flex items-center justify-between font-medium text-slate-700">
-                <span>{inspectProgress.pct >= 100 ? 'Memindai isi arsip...' : 'Uploading arsip...'}</span>
+                <span>{inspectProgress.pct >= 100 ? 'Scanning archive contents...' : 'Uploading archive...'}</span>
                 <span className="font-mono">{inspectProgress.pct.toFixed(1)}%</span>
               </div>
               <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200">
@@ -716,39 +716,39 @@ export function FilestoreTab({
                   {restoreInspect.isOdooFilestore ? (
                     <>
                       <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
-                      <span>Filestore Odoo Terdeteksi Otomatis</span>
+                      <span>Odoo Filestore Auto-Detected</span>
                     </>
                   ) : (
                     <>
                       <AlertCircle className="h-4 w-4 text-amber-600 shrink-0" />
-                      <span>Struktur Bucket Hex (00â€“ff) Tidak Terdeteksi</span>
+                      <span>Hex Bucket Structure (00–ff) Not Detected</span>
                     </>
                   )}
                 </div>
                 <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-[11px]">
                   <div>
-                    Source di arsip:{' '}
+                    Source in archive:{' '}
                     <code className="rounded bg-white/80 px-1 py-0.5 font-mono">
-                      {restoreInspect.detectedPath ? `${restoreInspect.detectedPath}/` : '(root arsip)'}
+                      {restoreInspect.detectedPath ? `${restoreInspect.detectedPath}/` : '(archive root)'}
                     </code>
                   </div>
                   <div>
-                    DB terdeteksi:{' '}
+                    Detected DB:{' '}
                     <code className="rounded bg-white/80 px-1 py-0.5 font-mono">
-                      {restoreInspect.detectedDbName || '(pilih manual)'}
+                      {restoreInspect.detectedDbName || '(select manually)'}
                     </code>
                   </div>
                   <div>
-                    Jumlah file: <strong>{restoreInspect.fileCount.toLocaleString()}</strong>
-                    {restoreInspect.hexBuckets > 0 ? ` (${restoreInspect.hexBuckets} bucket hex)` : ''}
+                    File count: <strong>{restoreInspect.fileCount.toLocaleString()}</strong>
+                    {restoreInspect.hexBuckets > 0 ? ` (${restoreInspect.hexBuckets} hex buckets)` : ''}
                   </div>
                   <div>
-                    Ukuran uncompressed: <strong>{formatBytes(restoreInspect.totalSize)}</strong>
+                    Uncompressed size: <strong>{formatBytes(restoreInspect.totalSize)}</strong>
                   </div>
                 </div>
                 {restoreInspect.sampleFiles && restoreInspect.sampleFiles.length > 0 && (
                   <div className="pt-1 text-[11px]">
-                    <span className="opacity-75">Contoh file: </span>
+                    <span className="opacity-75">Sample files: </span>
                     <span className="font-mono">{restoreInspect.sampleFiles.slice(0, 3).join(', ')}</span>
                   </div>
                 )}
@@ -761,12 +761,12 @@ export function FilestoreTab({
                   required
                   value={restoreTargetDb}
                   onChange={(e) => setRestoreTargetDb(e.target.value)}
-                  placeholder="Nama database target"
+                  placeholder="Target database name"
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                 />
                 {dbs.length > 0 && (
                   <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                    <span className="text-[11px] text-slate-500">Pilih DB:</span>
+                    <span className="text-[11px] text-slate-500">Select DB:</span>
                     {dbs.map((d) => (
                       <button
                         key={d.name}
@@ -785,13 +785,13 @@ export function FilestoreTab({
                 )}
                 {restoreTargetDb.trim() && (
                   <p className="mt-1.5 text-[11px] text-slate-500">
-                    Akan disimpan ke: <code className="rounded bg-slate-100 px-1 py-0.5 font-mono">/var/lib/odoo/filestore/{restoreTargetDb.trim()}/</code>
+                    Will be saved to: <code className="rounded bg-slate-100 px-1 py-0.5 font-mono">/var/lib/odoo/filestore/{restoreTargetDb.trim()}/</code>
                   </p>
                 )}
               </div>
 
               <div className="space-y-1.5 rounded-lg border border-slate-200 bg-slate-50/70 p-3 text-xs text-slate-700">
-                <div className="font-semibold text-slate-800">Mode Restore Filestore:</div>
+                <div className="font-semibold text-slate-800">Filestore Restore Mode:</div>
                 <label className="flex items-start gap-2 cursor-pointer">
                   <input
                     type="radio"
@@ -801,7 +801,7 @@ export function FilestoreTab({
                     onChange={() => setRestoreMode('merge')}
                   />
                   <span>
-                    <strong>Merge (Default â€” Aman)</strong> â€” menggabungkan file baru dan menimpa file yang sama tanpa menghapus file lama lainnya.
+                    <strong>Merge (Default — Safe)</strong> — merges new files and overwrites matching ones without deleting other existing files.
                   </span>
                 </label>
                 <label className="flex items-start gap-2 cursor-pointer">
@@ -813,7 +813,7 @@ export function FilestoreTab({
                     onChange={() => setRestoreMode('replace')}
                   />
                   <span>
-                    <strong>Replace</strong> â€” menghapus seluruh filestore lama pada database target lalu menggantinya dengan isi arsip ini.
+                    <strong>Replace</strong> — deletes the entire existing filestore for the target database and replaces it with the contents of this archive.
                   </span>
                 </label>
               </div>

@@ -39,7 +39,7 @@ class ErrorBoundary extends React.Component<
     if (this.state.hasError) {
       return (
         <div className="rounded-xl border border-rose-200 bg-rose-50 p-6 text-rose-800 space-y-3">
-          <h2 className="text-base font-bold">Terjadi kesalahan saat merender halaman</h2>
+          <h2 className="text-base font-bold">An error occurred while rendering this page</h2>
           <p className="font-mono text-xs">{this.state.message}</p>
           <button
             onClick={() => this.setState({ hasError: false, message: '' })}
@@ -117,7 +117,7 @@ export default function App() {
           <div>
             <h1 className="text-xl font-bold text-slate-900">Change Default Password</h1>
             <p className="mt-1 text-xs text-slate-500">
-              Untuk keamanan, Anda wajib mengganti password default sebelum menggunakan panel RunOdoo (minimal 10 karakter).
+              For security, you must change the default password before using the RunOdoo panel (minimum 10 characters).
             </p>
           </div>
           <form

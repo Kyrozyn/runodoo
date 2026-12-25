@@ -149,7 +149,7 @@ export function CreateDatabaseModal({
               disabled={submitting}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              placeholder="Password untuk login Odoo"
+              placeholder="Password for Odoo login"
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-[#714B67] focus:outline-none"
             />
           </div>
@@ -209,7 +209,7 @@ export function CreateDatabaseModal({
             onChange={(e) => setDemo(e.target.checked)}
           />
           <span>
-            <strong>Demo data</strong> — centang untuk mengisi data contoh (hanya untuk testing/evaluasi, jangan untuk production).
+            <strong>Demo data</strong> — check to load sample data (for testing/evaluation only, do not use in production).
           </span>
         </label>
 
@@ -222,12 +222,12 @@ export function CreateDatabaseModal({
             onChange={(e) => setNeutralize(e.target.checked)}
           />
           <span>
-            <strong>Neutralize database (Dev / Staging)</strong> — menonaktifkan scheduled actions (cron), outgoing/incoming mail server, dan payment providers agar aman untuk environment dev/staging.
+            <strong>Neutralize database (Dev / Staging)</strong> — disables scheduled actions (cron), outgoing/incoming mail servers, and payment providers so it is safe for dev/staging environments.
           </span>
         </label>
 
         <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
-          Inisialisasi database &amp; modul dasar Odoo berjalan di background sehingga Anda bisa langsung menutup modal ini.
+          Database &amp; base Odoo module initialization runs in the background, so you can close this modal right away.
         </div>
 
         <div className="flex justify-end gap-2 pt-1">

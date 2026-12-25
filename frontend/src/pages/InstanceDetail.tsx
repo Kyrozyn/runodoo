@@ -225,9 +225,9 @@ export function InstanceDetail({
       if (d && d.status !== 'deploying') {
         loadInstance()
         if (d.status === 'running') {
-          notify('Deployment selesai — Odoo sudah berjalan!')
+          notify('Deployment complete — Odoo is running!')
         } else if (d.status === 'failed') {
-          notify(`Deployment gagal: ${d.error || 'lihat log'}`, 'error')
+          notify(`Deployment failed: ${d.error || 'check logs'}`, 'error')
         }
       }
     }, 1500)
@@ -366,7 +366,7 @@ export function InstanceDetail({
     if (
       !nextExpose &&
       !hasDomain &&
-      !confirm('Belum ada domain yang terhubung ke instance ini. Jika Direct HTTP Port dimatikan sekarang, Odoo tidak bisa diakses dari luar sampai domain ditambahkan. Lanjutkan?')
+      !confirm('No domain is attached to this instance yet. If Direct HTTP Port is disabled now, Odoo will be unreachable externally until a domain is added. Continue?')
     ) {
       return
     }
@@ -397,7 +397,7 @@ export function InstanceDetail({
       !nextUse &&
       !inst.exposePort &&
       !hasCustomDomains &&
-      !confirm('Direct HTTP Port sedang mati dan tidak ada custom domain lain. Jika Root Subdomain dilepas sekarang, Odoo tidak bisa diakses dari luar. Lanjutkan?')
+      !confirm('Direct HTTP Port is currently disabled and there are no other custom domains. If Root Subdomain is removed now, Odoo will be unreachable externally. Continue?')
     ) {
       return
     }
@@ -592,7 +592,7 @@ export function InstanceDetail({
         ranAt: new Date().toLocaleTimeString(),
       })
       setPyInput('')
-      notify('Python libraries installed. Restart Odoo jika modul baru perlu di-load.')
+      notify('Python libraries installed. Restart Odoo if new modules need to be loaded.')
       await loadPythonPackages(inst.id)
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'pip install failed'
@@ -640,7 +640,7 @@ export function InstanceDetail({
 
   const handleUninstallPkg = async (pkgName: string) => {
     if (!inst) return
-    if (!window.confirm(`Uninstall Python library "${pkgName}" dari container ${inst.containerName}?`)) return
+    if (!window.confirm(`Uninstall Python library "${pkgName}" from container ${inst.containerName}?`)) return
     setBusyAction(`py-uninstall:${pkgName}`)
     try {
       const res = await api.uninstallPythonPackages(inst.id, [pkgName])
@@ -690,11 +690,11 @@ export function InstanceDetail({
       if (mode === 'stalled') {
         if (totalStalled > 0 || totalSkipped > 0) {
           notify(
-            `Ditemukan ${totalStalled} modul pending/stalled dan ${totalSkipped} modul hilang yang masih installed.`,
+            `Found ${totalStalled} pending/stalled module(s) and ${totalSkipped} missing module(s) still marked installed.`,
             'error'
           )
         } else {
-          notify('Tidak ditemukan modul stalled (pending state) atau modul installed yang hilang di disk.')
+          notify('No stalled (pending state) modules or missing installed modules found on disk.')
         }
         return
       }
@@ -707,14 +707,14 @@ export function InstanceDetail({
           .join(' | ')
         const skipNote = totalSkipped > 0 ? ` (${totalSkipped} masih installed, di-skip)` : ''
         const stalledNote = totalStalled > 0 ? ` (${totalStalled} pending/stalled)` : ''
-        notify(`Dihapus ${totalRemoved} modul yang hilang dari Apps List — ${summary}${skipNote}${stalledNote}`)
+        notify(`Removed ${totalRemoved} missing module(s) from Apps List — ${summary}${skipNote}${stalledNote}`)
       } else if (totalSkipped > 0) {
         notify(
-          `Ada ${totalSkipped} modul hilang yang masih berstatus installed. Silakan uninstall di Odoo terlebih dahulu.`,
+          `${totalSkipped} missing module(s) are still marked installed. Please uninstall them in Odoo first.`,
           'error'
         )
       } else {
-        notify('Semua modul di Apps List masih ada di disk (tidak ada record yang dihapus).')
+        notify('All modules in Apps List are present on disk (no records removed).')
       }
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Clean Missing Apps failed', 'error')
@@ -843,8 +843,8 @@ export function InstanceDetail({
                   {deploy.status === 'deploying'
                     ? `Deploying... (${deploy.percent}%)`
                     : deploy.status === 'running'
-                    ? 'Deployment Selesai!'
-                    : 'Deployment Gagal'}
+                    ? 'Deployment Complete!'
+                    : 'Deployment Failed'}
                 </div>
                 <div className="text-xs text-slate-600">{deploy.step}</div>
               </div>
@@ -868,7 +868,7 @@ export function InstanceDetail({
                   onClick={() => setHideDeployCard(true)}
                   className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-50 cursor-pointer"
                 >
-                  Tutup
+                  Close
                 </button>
               </div>
             )}
@@ -1064,11 +1064,11 @@ export function InstanceDetail({
                 </p>
                 {!rootDomain ? (
                   <p className="text-xs text-amber-700">
-                    Root Domain belum dikonfigurasi di menu Settings.
+                    Root Domain is not configured in Settings yet.
                   </p>
                 ) : rootDomain.trim().toLowerCase().endsWith('.local') && (
                   <p className="text-xs text-amber-700">
-                    Root subdomain tidak tersedia untuk domain .local. Tambahkan custom domain 1 label (contoh: myapp.local) di bawah.
+                    Root subdomain is not available for .local domains. Add a single-label custom domain (e.g. myapp.local) below.
                   </p>
                 )}
                 {inst.useRootSubdomain && rootSubdomain && (() => {
@@ -1188,7 +1188,7 @@ export function InstanceDetail({
                   <div className="flex items-center gap-2">
                     <button
                       disabled={busy || cleanHost.endsWith('.local')}
-                      title={cleanHost.endsWith('.local') ? 'SSL tidak didukung untuk domain .local (HTTP saja)' : undefined}
+                      title={cleanHost.endsWith('.local') ? 'SSL is not supported for .local domains (HTTP only)' : undefined}
                       onClick={() => handleIssueSsl(cleanHost)}
                       className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-xs font-medium text-emerald-700 hover:bg-emerald-100 disabled:opacity-60 cursor-pointer"
                     >
@@ -1250,9 +1250,9 @@ export function InstanceDetail({
         ) : inst.dbMode === 'none' ? (
         <div className="rounded-xl border border-amber-200 bg-white p-6 space-y-5">
           <div className="space-y-1">
-            <h3 className="text-base font-semibold text-slate-900">PostgreSQL Belum Terpasang / Terhubung</h3>
+            <h3 className="text-base font-semibold text-slate-900">PostgreSQL Not Installed / Connected Yet</h3>
             <p className="text-xs text-slate-500">
-              Instance Odoo ini dibuat tanpa database. Pilih mode PostgreSQL di bawah untuk menginstall &amp; menghubungkannya ke Odoo secara otomatis.
+              This Odoo instance was created without a database. Choose a PostgreSQL mode below to install &amp; connect it automatically.
             </p>
           </div>
 
@@ -1274,7 +1274,7 @@ export function InstanceDetail({
               />
               <div>
                 <div className="text-sm font-semibold text-slate-900">Shared PostgreSQL</div>
-                <div className="text-xs text-slate-500">Hemat RAM, memakai container PostgreSQL bersama di server lokal.</div>
+                <div className="text-xs text-slate-500">RAM-efficient, uses the shared PostgreSQL container on the local server.</div>
               </div>
             </label>
 
@@ -1295,7 +1295,7 @@ export function InstanceDetail({
               />
               <div>
                 <div className="text-sm font-semibold text-slate-900">Dedicated PostgreSQL</div>
-                <div className="text-xs text-slate-500">Container PostgreSQL terisolasi khusus untuk instance ini.</div>
+                <div className="text-xs text-slate-500">Isolated PostgreSQL container dedicated to this instance.</div>
               </div>
             </label>
           </div>
@@ -1407,10 +1407,10 @@ export function InstanceDetail({
                         try {
                           const updated = await api.cancelBackupJob(restoreJob.id)
                           setRestoreJob(updated)
-                          notify('Proses dibatalkan')
+                          notify('Job cancelled')
                           loadRestoreJobs(instanceId)
                         } catch (err) {
-                          notify(err instanceof Error ? err.message : 'Gagal membatalkan proses', 'error')
+                          notify(err instanceof Error ? err.message : 'Failed cancelling job', 'error')
                         }
                       }}
                       className="rounded border border-rose-300 bg-rose-50 px-2 py-0.5 font-semibold text-rose-700 hover:bg-rose-100 cursor-pointer"
@@ -1478,7 +1478,7 @@ export function InstanceDetail({
                       <button
                         disabled={busy}
                         onClick={async () => {
-                          if (!confirm(`Neutralize database "${db.name}"? Ini akan menonaktifkan cron, mail server, dan payment providers untuk environment dev/staging.`)) return
+                          if (!confirm(`Neutralize database "${db.name}"? This disables cron jobs, mail servers, and payment providers for dev/staging.`)) return
                           setBusyAction(`neutralize:${db.name}`)
                           try {
                             const job = await api.neutralizeDatabase(inst.id, db.name)
@@ -1552,7 +1552,7 @@ export function InstanceDetail({
             <div>
               <h3 className="text-sm font-semibold text-slate-900">Restore History &amp; Logs</h3>
               <p className="text-xs text-slate-500">
-                Riwayat job restore untuk instance ini (selesai maupun gagal) beserta detail progres &amp; log.
+                Restore job history for this instance (completed and failed) with progress details &amp; logs.
               </p>
             </div>
             <div className="flex items-center gap-2">
@@ -1560,7 +1560,7 @@ export function InstanceDetail({
                 <button
                   type="button"
                   onClick={async () => {
-                    if (!confirm('Hapus semua riwayat restore yang sudah selesai / gagal / dibatalkan untuk instance ini?')) return
+                    if (!confirm('Delete all completed / failed / cancelled restore history for this instance?')) return
                     try {
                       await api.clearBackupJobs(inst.id)
                       setRestoreJob((prev) =>
@@ -1569,9 +1569,9 @@ export function InstanceDetail({
                           : prev
                       )
                       await loadRestoreJobs(inst.id)
-                      notify('Riwayat restore yang selesai/gagal telah dibersihkan.')
+                      notify('Finished/failed restore history cleared.')
                     } catch (err) {
-                      notify(err instanceof Error ? err.message : 'Gagal membersihkan riwayat restore', 'error')
+                      notify(err instanceof Error ? err.message : 'Failed clearing restore history', 'error')
                     }
                   }}
                   className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs font-medium text-rose-700 hover:bg-rose-100 cursor-pointer"
@@ -1639,15 +1639,15 @@ export function InstanceDetail({
                   {(j.status === 'completed' || j.status === 'failed' || j.status === 'cancelled') && (
                     <button
                       type="button"
-                      title="Hapus riwayat job ini"
+                      title="Delete this job history"
                       onClick={async () => {
-                        if (!confirm(`Hapus riwayat restore "${j.dbName}"?`)) return
+                        if (!confirm(`Delete restore history for "${j.dbName}"?`)) return
                         try {
                           await api.deleteBackupJob(j.id)
                           setRestoreJob((prev) => (prev?.id === j.id ? null : prev))
                           await loadRestoreJobs(inst.id)
                         } catch (err) {
-                          notify(err instanceof Error ? err.message : 'Gagal menghapus riwayat', 'error')
+                          notify(err instanceof Error ? err.message : 'Failed deleting history', 'error')
                         }
                       }}
                       className="rounded-lg border border-slate-200 p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 hover:border-rose-200 cursor-pointer"
@@ -1660,7 +1660,7 @@ export function InstanceDetail({
             ))}
             {restoreJobs.length === 0 && (
               <div className="py-4 text-center text-xs text-slate-500">
-                Belum ada riwayat restore database untuk instance ini.
+                No database restore history for this instance yet.
               </div>
             )}
           </div>
@@ -1681,7 +1681,7 @@ export function InstanceDetail({
               <div>
                 <h3 className="text-sm font-semibold text-slate-900">Attached Addon Repositories</h3>
                 <p className="text-xs text-slate-500">
-                  Attach/Detach otomatis me-redeploy container dan menjalankan <strong>Update Apps List</strong> di semua database Odoo.
+                  Attach/Detach automatically redeploys the container and runs <strong>Update Apps List</strong> across all Odoo databases.
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -1689,7 +1689,7 @@ export function InstanceDetail({
                   type="button"
                   disabled={busy}
                   onClick={() => setShowCleanModal(true)}
-                  title="Cek modul di disk dan hapus record modul yang sudah tidak ada dari Apps List Odoo"
+                  title="Scan modules on disk and remove missing module records from Odoo Apps List"
                   className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-60 cursor-pointer"
                 >
                   {busyAction === 'clean-missing-modules' ? (
@@ -1738,20 +1738,20 @@ export function InstanceDetail({
                 <span>
                   {cleanMode === 'stalled' ? (
                     <>
-                      Memeriksa modul yang nyangkut di pending state (<code className="bg-white/80 px-1 rounded">to install</code>,{' '}
+                      Checking for modules stuck in pending state (<code className="bg-white/80 px-1 rounded">to install</code>,{' '}
                       <code className="bg-white/80 px-1 rounded">to upgrade</code>,{' '}
-                      <code className="bg-white/80 px-1 rounded">to remove</code>) dan modul hilang yang masih{' '}
+                      <code className="bg-white/80 px-1 rounded">to remove</code>) and missing modules still marked{' '}
                       <code className="bg-white/80 px-1 rounded">installed</code>...
                     </>
                   ) : cleanMode === 'custom' ? (
                     <>
-                      Memeriksa modul custom di <code className="bg-white/80 px-1 rounded">addons_path</code> dan mencocokkan dengan{' '}
-                      <code className="bg-white/80 px-1 rounded">ir.module.module</code> (addons bawaan Odoo dilewati)...
+                      Checking custom modules in <code className="bg-white/80 px-1 rounded">addons_path</code> and matching against{' '}
+                      <code className="bg-white/80 px-1 rounded">ir.module.module</code> (built-in Odoo addons skipped)...
                     </>
                   ) : (
                     <>
-                      Memeriksa semua modul di <code className="bg-white/80 px-1 rounded">addons_path</code> dan mencocokkan dengan{' '}
-                      <code className="bg-white/80 px-1 rounded">ir.module.module</code> di semua database Odoo...
+                      Checking all modules in <code className="bg-white/80 px-1 rounded">addons_path</code> and matching against{' '}
+                      <code className="bg-white/80 px-1 rounded">ir.module.module</code> across all Odoo databases...
                     </>
                   )}
                 </span>
@@ -1778,12 +1778,12 @@ export function InstanceDetail({
                     onClick={() => setCleanResult(null)}
                     className="rounded border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-600 hover:bg-slate-100 cursor-pointer"
                   >
-                    Tutup
+                    Close
                   </button>
                 </div>
 
                 {cleanResult.results.length === 0 ? (
-                  <p className="text-xs text-slate-600">Tidak ada database Odoo terinisialisasi yang ditemukan.</p>
+                  <p className="text-xs text-slate-600">No initialized Odoo databases found.</p>
                 ) : (
                   <>
                     <div className="flex flex-wrap gap-2 text-[11px]">
@@ -1808,7 +1808,7 @@ export function InstanceDetail({
                             <strong>{cleanResult.results.reduce((s, r) => s + (r.detectedMissing?.length || 0), 0)}</strong>
                           </span>
                           <span className="rounded-md bg-emerald-50 border border-emerald-200 px-2 py-1 text-emerald-800">
-                            Dihapus:{' '}
+                            Removed:{' '}
                             <strong>{cleanResult.results.reduce((s, r) => s + (r.removed?.length || 0), 0)}</strong>
                           </span>
                           <span className="rounded-md bg-rose-50 border border-rose-200 px-2 py-1 text-rose-800">
@@ -1845,10 +1845,10 @@ export function InstanceDetail({
                             <div className="space-y-1.5">
                               <div>
                                 <span className="font-medium text-slate-700">
-                                  Modul Nyangkut / Pending State ({r.stalledModules?.length || 0}):{' '}
+                                  Stalled / Pending State Modules ({r.stalledModules?.length || 0}):{' '}
                                 </span>
                                 {!r.stalledModules || r.stalledModules.length === 0 ? (
-                                  <span className="text-slate-500">Tidak ada modul pending</span>
+                                  <span className="text-slate-500">No pending modules</span>
                                 ) : (
                                   <div className="mt-1 flex flex-wrap gap-1">
                                     {r.stalledModules.map((m) => (
@@ -1869,7 +1869,7 @@ export function InstanceDetail({
                                   Modul Hilang di Disk tapi Masih Installed ({r.skippedInstalled.length}):{' '}
                                 </span>
                                 {r.skippedInstalled.length === 0 ? (
-                                  <span className="text-slate-500">Tidak ada</span>
+                                  <span className="text-slate-500">None</span>
                                 ) : (
                                   <div className="mt-1 flex flex-wrap gap-1">
                                     {r.skippedInstalled.map((m) => (
@@ -1888,7 +1888,7 @@ export function InstanceDetail({
                               <div>
                                 <span className="font-medium text-slate-700">Terdeteksi Hilang di Disk ({r.detectedMissing.length}): </span>
                                 {r.detectedMissing.length === 0 ? (
-                                  <span className="text-slate-500">Tidak ada modul hilang</span>
+                                  <span className="text-slate-500">No missing modules</span>
                                 ) : (
                                   <div className="mt-1 flex flex-wrap gap-1">
                                     {r.detectedMissing.map((m) => (
@@ -1901,9 +1901,9 @@ export function InstanceDetail({
                               </div>
 
                               <div>
-                                <span className="font-medium text-slate-700">Dihapus dari Apps List ({r.removed.length}): </span>
+                                <span className="font-medium text-slate-700">Removed from Apps List ({r.removed.length}): </span>
                                 {r.removed.length === 0 ? (
-                                  <span className="text-slate-500">Tidak ada yang dihapus</span>
+                                  <span className="text-slate-500">Nothing removed</span>
                                 ) : (
                                   <div className="mt-1 flex flex-wrap gap-1">
                                     {r.removed.map((m) => (
@@ -1918,7 +1918,7 @@ export function InstanceDetail({
                               {r.skippedInstalled.length > 0 && (
                                 <div>
                                   <span className="font-medium text-rose-700">
-                                    Di-skip karena masih Installed ({r.skippedInstalled.length} — uninstall di Odoo dulu):{' '}
+                                    Skipped because still Installed ({r.skippedInstalled.length} — uninstall in Odoo first):{' '}
                                   </span>
                                   <div className="mt-1 flex flex-wrap gap-1">
                                     {r.skippedInstalled.map((m) => (
@@ -2082,8 +2082,8 @@ export function InstanceDetail({
             <div className="flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-800">
               <AlertCircle className="h-4 w-4 shrink-0" />
               <span>
-                Container <strong>{inst.containerName}</strong> sedang tidak berjalan ({inst.status}). Jalankan container
-                terlebih dahulu untuk mengelola library Python.
+                Container <strong>{inst.containerName}</strong> is not running ({inst.status}). Start the container
+                first to manage Python libraries.
               </span>
             </div>
           )}
@@ -2094,8 +2094,8 @@ export function InstanceDetail({
               <div>
                 <h3 className="text-sm font-semibold text-slate-900">Python Environment ({inst.containerName})</h3>
                 <p className="text-xs text-slate-500">
-                  Library yang di-install disimpan di <code className="rounded bg-slate-100 px-1">/var/lib/odoo/.local</code>{' '}
-                  sehingga tetap persisten saat container di-restart atau di-redeploy.
+                  Installed libraries are stored in <code className="rounded bg-slate-100 px-1">/var/lib/odoo/.local</code>{' '}
+                  so they persist across container restarts and redeploys.
                 </p>
               </div>
               <div className="flex items-center gap-2">
@@ -2163,7 +2163,7 @@ export function InstanceDetail({
             <div>
               <h3 className="text-sm font-semibold text-slate-900">Install Python Libraries (`pip install --user`)</h3>
               <p className="text-xs text-slate-500">
-                Masukkan satu atau beberapa nama package (dipisah spasi atau baris baru, mendukung format{' '}
+                Enter one or more package names (separated by spaces or newlines, supports{' '}
                 <code className="rounded bg-slate-100 px-1">requirements.txt</code> seperti{' '}
                 <code className="rounded bg-slate-100 px-1">openpyxl</code>,{' '}
                 <code className="rounded bg-slate-100 px-1">pandas&gt;=2.0</code>,{' '}
@@ -2188,7 +2188,7 @@ export function InstanceDetail({
                     disabled={busy}
                     className="accent-[#714B67]"
                   />
-                  Upgrade jika sudah terinstall (<code className="rounded bg-slate-100 px-1">--upgrade</code>)
+                  Upgrade if already installed (<code className="rounded bg-slate-100 px-1">--upgrade</code>)
                 </label>
                 <button
                   type="submit"
@@ -2224,7 +2224,7 @@ export function InstanceDetail({
                   onClick={() => setPyOutput(null)}
                   className="rounded border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-600 hover:bg-slate-100 cursor-pointer"
                 >
-                  Tutup
+                  Close
                 </button>
               </div>
               <pre className="max-h-56 overflow-auto rounded-lg bg-slate-950 p-3 font-mono text-[11px] text-slate-200 whitespace-pre-wrap">
@@ -2266,7 +2266,7 @@ export function InstanceDetail({
                   type="text"
                   value={pySearch}
                   onChange={(e) => setPySearch(e.target.value)}
-                  placeholder="Cari package..."
+                  placeholder="Search packages..."
                   className="w-full rounded-lg border border-slate-300 pl-8 pr-3 py-1.5 text-xs focus:border-[#714B67] focus:outline-none"
                 />
               </div>
@@ -2275,10 +2275,10 @@ export function InstanceDetail({
             {pyLoading && !pyEnv ? (
               <div className="flex items-center gap-2 py-6 text-xs text-slate-500">
                 <Loader2 className="h-4 w-4 animate-spin text-[#714B67]" />
-                <span>Mengambil daftar library Python dari container...</span>
+                <span>Fetching Python library list from container...</span>
               </div>
             ) : !pyEnv ? (
-              <p className="py-4 text-xs text-slate-500">Belum ada data package.</p>
+              <p className="py-4 text-xs text-slate-500">No package data yet.</p>
             ) : (
               (() => {
                 const q = pySearch.trim().toLowerCase()
@@ -2291,8 +2291,8 @@ export function InstanceDetail({
                   return (
                     <p className="py-4 text-xs text-slate-500">
                       {pyFilter === 'custom'
-                        ? 'Belum ada library custom yang di-install di container ini.'
-                        : 'Tidak ada package yang cocok dengan pencarian.'}
+                        ? 'No custom libraries installed in this container yet.'
+                        : 'No packages match your search.'}
                     </p>
                   )
                 }
@@ -2366,7 +2366,7 @@ export function InstanceDetail({
                 <div>
                   <h3 className="text-sm font-semibold text-slate-900">odoo.conf Options</h3>
                   <p className="text-xs text-slate-500">
-                    Edit semua parameter <code className="bg-slate-100 px-1 rounded">[options]</code> satu per satu atau centang <strong>Bulk Edit</strong>.
+                    Edit all <code className="bg-slate-100 px-1 rounded">[options]</code> parameters individually or check <strong>Bulk Edit</strong>.
                   </p>
                 </div>
                 <div className="flex items-center gap-3">
@@ -2392,7 +2392,7 @@ export function InstanceDetail({
               {bulkConfMode ? (
                 <div className="space-y-1.5">
                   <p className="text-[11px] text-slate-500">
-                    Format: <code className="bg-slate-100 px-1 rounded">key = value</code> (satu per baris). Uncheck <strong>Bulk Edit</strong> untuk kembali ke mode textbox.
+                    Format: <code className="bg-slate-100 px-1 rounded">key = value</code> (one per line). Uncheck <strong>Bulk Edit</strong> to return to key-value mode.
                   </p>
                   <textarea
                     rows={16}
@@ -2530,8 +2530,8 @@ export function InstanceDetail({
             <div className="flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-800">
               <AlertCircle className="h-4 w-4 shrink-0" />
               <span>
-                Container <strong>{inst.containerName}</strong> sedang tidak berjalan ({inst.status}). Jalankan container
-                terlebih dahulu untuk membuka terminal.
+                Container <strong>{inst.containerName}</strong> is not running ({inst.status}). Start the container
+                first to open the terminal.
               </span>
             </div>
           )}
@@ -2603,8 +2603,8 @@ export function InstanceDetail({
           className="space-y-4"
         >
           <p className="text-xs text-slate-600">
-            Upload file backup/dump untuk di-restore ke instance <strong>{inst.name}</strong>. Format yang didukung:{' '}
-            <code>.sql</code> (psql), <code>.dump</code> / <code>.backup</code> (pg_restore), atau <code>.zip</code>{' '}
+            Upload a backup/dump file to restore to instance <strong>{inst.name}</strong>. Supported formats:{' '}
+            <code>.sql</code> (psql), <code>.dump</code> / <code>.backup</code> (pg_restore), or <code>.zip</code>{' '}
             (Odoo backup + filestore).
           </p>
 
@@ -2639,8 +2639,8 @@ export function InstanceDetail({
             )}
             {restoreDbName.trim() && dbs.some((d) => d.name === restoreDbName.trim()) && (
               <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-                Database <strong>{restoreDbName.trim()}</strong> sudah ada — akan di-drop &amp; recreate. Jika file
-                berformat <code>.sql</code> / <code>.dump</code>, filestore lama juga akan dibersihkan.
+                Database <strong>{restoreDbName.trim()}</strong> already exists — it will be dropped &amp; recreated. For
+                files of type <code>.sql</code> / <code>.dump</code>, the old filestore will also be cleared.
               </p>
             )}
           </div>
@@ -2724,7 +2724,7 @@ export function InstanceDetail({
       >
         <div className="space-y-4">
           <p className="text-xs text-slate-600">
-            Pilih cakupan scan sebelum menjalankan pemeriksaan modul di database Odoo:
+            Select scan scope before checking modules in Odoo databases:
           </p>
 
           <div className="space-y-2.5">
@@ -2751,8 +2751,8 @@ export function InstanceDetail({
                   </span>
                 </div>
                 <p className="text-slate-500">
-                  Hanya scan &amp; hapus record modul custom/extra yang sudah hilang dari disk. Addons bawaan
-                  Odoo (termasuk daftar modul resmi/Enterprise) tidak disentuh.
+                  Only scan &amp; remove custom/extra module records missing from disk. Built-in Odoo
+                  addons (including official/Enterprise module lists) are left untouched.
                 </p>
               </div>
             </label>
@@ -2775,8 +2775,8 @@ export function InstanceDetail({
               <div className="space-y-0.5 text-xs">
                 <div className="font-semibold text-slate-900">All Addons</div>
                 <p className="text-slate-500">
-                  Scan &amp; hapus semua record <code className="rounded bg-slate-100 px-1">ir.module.module</code> yang
-                  hilang dari disk, termasuk addons bawaan Odoo.
+                  Scan &amp; remove all <code className="rounded bg-slate-100 px-1">ir.module.module</code> records
+                  missing from disk, including built-in Odoo addons.
                 </p>
               </div>
             </label>
@@ -2804,10 +2804,10 @@ export function InstanceDetail({
                   </span>
                 </div>
                 <p className="text-slate-500">
-                  Tidak menghapus apapun. Hanya cek modul yang nyangkut di state pending (
+                  Deletes nothing. Only checks modules stuck in pending state (
                   <code className="rounded bg-slate-100 px-1">to install</code>,{' '}
                   <code className="rounded bg-slate-100 px-1">to upgrade</code>,{' '}
-                  <code className="rounded bg-slate-100 px-1">to remove</code>) dan modul hilang yang masih berstatus{' '}
+                  <code className="rounded bg-slate-100 px-1">to remove</code>) and missing modules still marked{' '}
                   <code className="rounded bg-slate-100 px-1">installed</code>.
                 </p>
               </div>
@@ -2820,7 +2820,7 @@ export function InstanceDetail({
               onClick={() => setShowCleanModal(false)}
               className="rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
             >
-              Batal
+              Cancel
             </button>
             <button
               type="button"
@@ -2842,9 +2842,9 @@ export function InstanceDetail({
           <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800 space-y-1">
             <div className="font-semibold text-sm">Peringatan Redeploy</div>
             <p>
-              Proses ini akan membuat ulang container Odoo (<code className="font-mono">{inst.containerName}</code>),
-              menulis ulang <code className="font-mono">odoo.conf</code>, dan me-restart layanan (akan ada downtime singkat).
-              Database &amp; data filestore tetap aman.
+              This will recreate the Odoo container (<code className="font-mono">{inst.containerName}</code>),
+              rewrite <code className="font-mono">odoo.conf</code>, and restart the service (brief downtime).
+              Databases &amp; filestore data remain safe.
             </p>
           </div>
           {inst.dbMode === 'dedicated' ? (
@@ -2856,15 +2856,15 @@ export function InstanceDetail({
                 onChange={(e) => setRedeployDb(e.target.checked)}
               />
               <span>
-                <strong>Redeploy database PostgreSQL juga?</strong> (<code className="font-mono">{inst.dbContainerName}</code>)
+                <strong>Redeploy PostgreSQL database too?</strong> (<code className="font-mono">{inst.dbContainerName}</code>)
                 <span className="block text-slate-500 mt-0.5">
-                  Jika dicentang, container PostgreSQL juga akan dibuat ulang (volume data tetap aman, namun koneksi DB terputus sementara). Jika tidak dicentang, hanya container Odoo yang di-redeploy.
+                  If checked, the PostgreSQL container will also be recreated (data volume stays safe, brief DB disconnect). If unchecked, only the Odoo container is redeployed.
                 </span>
               </span>
             </label>
           ) : inst.dbMode !== 'none' ? (
             <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
-              Mode database <strong>{inst.dbMode}</strong>: container PostgreSQL tidak ikut di-redeploy.
+              Database mode <strong>{inst.dbMode}</strong>: PostgreSQL container will not be redeployed.
             </div>
           ) : null}
           <div className="flex justify-end gap-2">

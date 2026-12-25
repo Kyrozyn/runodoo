@@ -350,7 +350,7 @@ export function Instances({
                 onChange={(e) => setDbMode(e.target.value as DBMode)}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-[#714B67] focus:outline-none"
               >
-                <option value="shared">Shared PostgreSQL (Hemat RAM)</option>
+                <option value="shared">Shared PostgreSQL (RAM-efficient)</option>
                 <option value="dedicated">Dedicated PostgreSQL Container (Isolasi Penuh)</option>
                 <option value="none">None — Configure later in Databases tab</option>
               </select>
@@ -463,9 +463,9 @@ export function Instances({
       >
         <div className="space-y-4">
           <p className="text-sm text-slate-600">
-            Apakah Anda yakin ingin menghapus instance Odoo{' '}
+            Are you sure you want to delete Odoo instance{' '}
             <span className="font-semibold text-slate-900">{deleteTarget?.name}</span>?
-            Container Odoo akan dihentikan dan dihapus.
+            The Odoo container will be stopped and removed.
           </p>
 
           <label className="flex items-start gap-2.5 rounded-lg border border-rose-200 bg-rose-50/70 p-3 text-xs text-rose-800 cursor-pointer">
@@ -477,7 +477,7 @@ export function Instances({
               onChange={(e) => setDeleteData(e.target.checked)}
             />
             <span>
-              <strong>Hapus juga data persisten &amp; filestore di disk</strong> (tidak bisa dikembalikan).
+              <strong>Also delete persistent data &amp; filestore on disk</strong> (irreversible).
             </span>
           </label>
 
@@ -491,10 +491,10 @@ export function Instances({
                 onChange={(e) => setDeleteDb(e.target.checked)}
               />
               <span>
-                <strong>Hapus juga database PostgreSQL</strong>{' '}
+                <strong>Also delete PostgreSQL database(s)</strong>{' '}
                 {deleteTarget.dbMode === 'dedicated'
-                  ? '(container PostgreSQL dedicated & folder pgdata akan dihapus; jika tidak dicentang, container DB tetap dibiarkan berjalan).'
-                  : `(semua database milik instance & role "${deleteTarget.dbUser || deleteTarget.name}" di Shared PostgreSQL akan di-drop; tidak bisa dikembalikan).`}
+                  ? '(the dedicated PostgreSQL container & pgdata folder will be removed; if unchecked, the DB container remains running).'
+                  : `(all databases owned by this instance & role "${deleteTarget.dbUser || deleteTarget.name}" in Shared PostgreSQL will be dropped; irreversible).`}
               </span>
             </label>
           )}

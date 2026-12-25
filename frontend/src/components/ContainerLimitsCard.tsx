@@ -335,7 +335,7 @@ export function ContainerLimitsCard({
   }
 
   const handleResetAll = async () => {
-    if (!confirm('Reset semua resource limits (Odoo & PostgreSQL) menjadi Unlimited dan terapkan sekarang?')) return
+    if (!confirm('Reset all resource limits (Odoo & PostgreSQL) to Unlimited and apply now?')) return
     const emptyOdoo = { ...EMPTY_LIMITS }
     const emptyDb = { ...EMPTY_LIMITS }
     setOdooLimits(emptyOdoo)
@@ -355,7 +355,7 @@ export function ContainerLimitsCard({
             <div>
               <h3 className="text-sm font-semibold text-slate-900">Host Capacity &amp; Disk Benchmark</h3>
               <p className="text-xs text-slate-500">
-                Jalankan benchmark disk terlebih dahulu untuk mengukur kapasitas IOPS &amp; MB/s host sehingga template persentase (10%–100%) bisa dihitung akurat.
+                Run the disk benchmark first to measure host IOPS &amp; MB/s capacity so percentage presets (10%–100%) can be calculated accurately.
               </p>
             </div>
           </div>
@@ -405,7 +405,7 @@ export function ContainerLimitsCard({
 
         {!benchmark && (
           <div className="rounded-lg border border-sky-200 bg-sky-50 px-3.5 py-2.5 text-xs text-sky-800">
-            Klik <strong>Run Disk Benchmark</strong> di atas untuk mengukur IOPS &amp; MB/s disk server Anda dan mengaktifkan tombol persentase (10%–100%) pada Disk Read/Write.
+            Click <strong>Run Disk Benchmark</strong> above to measure your server's disk IOPS &amp; MB/s and enable percentage presets (10%–100%) for Disk Read/Write.
           </div>
         )}
 
@@ -425,7 +425,7 @@ export function ContainerLimitsCard({
           <div className="flex items-start gap-2.5 rounded-xl border border-rose-200 bg-rose-50 p-3.5 text-xs text-rose-700">
             <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 text-rose-600" />
             <div>
-              <strong>Gagal menerapkan limit:</strong> {errorMsg}
+              <strong>Failed applying limits:</strong> {errorMsg}
             </div>
           </div>
         )}
@@ -433,7 +433,7 @@ export function ContainerLimitsCard({
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
           <LimitsFields
             title={`Odoo Container (${instance.containerName})`}
-            subtitle="Pilih persentase per metrik (bisa campur) atau isi manual (0 = unlimited)"
+            subtitle="Pick a percentage per metric (mix & match) or enter manually (0 = unlimited)"
             value={odooLimits}
             sysInfo={sysInfo}
             benchmark={benchmark}
@@ -443,8 +443,8 @@ export function ContainerLimitsCard({
             title={`PostgreSQL Container (${instance.dbContainerName})`}
             subtitle={
               instance.dbMode === 'dedicated'
-                ? 'Pilih persentase per metrik untuk PostgreSQL dedicated'
-                : 'Mode Shared: PostgreSQL dipakai bersama, limit DB per-instance hanya berlaku untuk mode Dedicated'
+                ? 'Pick a percentage per metric for dedicated PostgreSQL'
+                : 'Shared mode: PostgreSQL is shared; per-instance DB limits apply only to Dedicated mode'
             }
             value={dbLimits}
             sysInfo={sysInfo}

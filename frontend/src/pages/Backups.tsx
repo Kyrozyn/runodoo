@@ -220,7 +220,7 @@ export function Backups({
       return
     }
     if (!uploadSelection.restoreDb && !uploadSelection.restoreFilestore && !uploadSelection.restoreAddons) {
-      notify('Pilih minimal 1 komponen untuk di-restore', 'error')
+      notify('Select at least 1 component to restore', 'error')
       return
     }
     setBusy(true)
@@ -261,7 +261,7 @@ export function Backups({
     e.preventDefault()
     if (!restoreTarget || !restoreInstId) return
     if (!restoreSelection.restoreDb && !restoreSelection.restoreFilestore && !restoreSelection.restoreAddons) {
-      notify('Pilih minimal 1 komponen untuk di-restore', 'error')
+      notify('Select at least 1 component to restore', 'error')
       return
     }
     setBusy(true)
@@ -442,18 +442,18 @@ export function Backups({
                   <button
                     type="button"
                     onClick={async () => {
-                      if (!confirm(`Batalkan paksa job "${j.dbName}"?`)) return
+                      if (!confirm(`Force-cancel job "${j.dbName}"?`)) return
                       try {
                         await api.cancelBackupJob(j.id)
-                        notify(`Job "${j.dbName}" dibatalkan`)
+                        notify(`Job "${j.dbName}" cancelled`)
                         load()
                       } catch (err) {
-                        notify(err instanceof Error ? err.message : 'Gagal membatalkan job', 'error')
+                        notify(err instanceof Error ? err.message : 'Failed cancelling job', 'error')
                       }
                     }}
                     className="rounded border border-rose-300 bg-rose-50 px-2 py-0.5 text-xs font-medium text-rose-700 hover:bg-rose-100 cursor-pointer"
                   >
-                    Batalkan
+                    Cancel
                   </button>
                 )}
                 {onOpenJob && (
@@ -684,7 +684,7 @@ export function Backups({
               }}
               className="w-full rounded-lg border border-slate-300 p-2 text-sm"
             />
-            <p className="mt-1 text-xs text-slate-500">Supported: <code>.zip</code> (Standard atau Full + Addons), <code>.sql</code>, <code>.dump</code> / <code>.backup</code>. File akan dianalisa dulu sebelum di-restore.</p>
+            <p className="mt-1 text-xs text-slate-500">Supported: <code>.zip</code> (Standard or Full + Addons), <code>.sql</code>, <code>.dump</code> / <code>.backup</code>. Archives are analyzed first before restoring.</p>
           </div>
 
           {(uploadInspecting || uploadInspectErr || uploadInspection) && (
@@ -722,7 +722,7 @@ export function Backups({
                       onChange={(e) => setUploadNeutralize(e.target.checked)}
                     />
                     <span>
-                      <strong>Neutralize database (Dev / Staging)</strong> — menonaktifkan scheduled actions (cron), mail server, dan payment providers setelah restore (container Odoo harus sedang berjalan).
+                      <strong>Neutralize database (Dev / Staging)</strong> — disables scheduled actions (cron), mail servers, and payment providers after restore (Odoo container must be running).
                     </span>
                   </label>
                   <RestoreParallelOptions fileName={uploadFile?.name || uploadInspection.fileName} value={uploadParallelJobs} parallelSql={uploadParallelSql} disabled={busy} onChange={setUploadParallelJobs} onChangeParallelSql={setUploadParallelSql} />
@@ -735,7 +735,7 @@ export function Backups({
           {uploadProgress && (
             <div className="space-y-1.5 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs">
               <div className="flex items-center justify-between font-medium text-slate-700">
-                <span>{uploadProgress.pct >= 100 ? 'Menganalisa isi arsip...' : 'Uploading file...'}</span>
+                <span>{uploadProgress.pct >= 100 ? 'Analyzing archive contents...' : 'Uploading file...'}</span>
                 <span className="font-mono">{uploadProgress.pct.toFixed(1)}%</span>
               </div>
               <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200">
@@ -759,7 +759,7 @@ export function Backups({
             <button type="button" onClick={closeUploadModal} className="rounded-lg border border-slate-300 px-4 py-2 text-sm cursor-pointer">Cancel</button>
             {!uploadInspection ? (
               <button type="submit" disabled={uploadInspecting || !uploadFile} className="rounded-lg bg-[#714B67] px-4 py-2 text-sm font-semibold text-white disabled:opacity-60 cursor-pointer">
-                {uploadInspecting ? 'Menganalisa...' : 'Upload & Analisa'}
+                {uploadInspecting ? 'Analyzing...' : 'Upload & Analyze'}
               </button>
             ) : (
               <button
@@ -819,7 +819,7 @@ export function Backups({
                   onChange={(e) => setRestoreNeutralize(e.target.checked)}
                 />
                 <span>
-                  <strong>Neutralize database (Dev / Staging)</strong> — menonaktifkan scheduled actions (cron), mail server, dan payment providers setelah restore (container Odoo harus sedang berjalan).
+                  <strong>Neutralize database (Dev / Staging)</strong> — disables scheduled actions (cron), mail servers, and payment providers after restore (Odoo container must be running).
                 </span>
               </label>
               <RestoreParallelOptions fileName={restoreTarget?.fileName} value={restoreParallelJobs} parallelSql={restoreParallelSql} disabled={busy} onChange={setRestoreParallelJobs} onChangeParallelSql={setRestoreParallelSql} />
@@ -894,7 +894,7 @@ export function Backups({
               onChange={(e) => setSchedIncludeAddons(e.target.checked)}
             />
             <span>
-              <strong>Full Backup (+ Addons termasuk .git)</strong> — jika tidak dicentang, jadwal hanya backup Database + Filestore.
+              <strong>Full Backup (+ Addons incl. .git)</strong> — when unchecked, scheduled jobs only back up Database + Filestore.
             </span>
           </label>
           <div className="flex justify-end gap-2">

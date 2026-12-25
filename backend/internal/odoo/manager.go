@@ -312,7 +312,7 @@ func (m *Manager) UpdateInstance(ctx context.Context, idOrName string, req Updat
 					parts = append(parts, fmt.Sprintf("database '%s': [%s]", dbName, strings.Join(mods, ", ")))
 				}
 				sort.Strings(parts)
-				return nil, fmt.Errorf("tidak bisa detach addon karena modul masih ter-install di %s — silakan uninstall modul tersebut di Odoo terlebih dahulu", strings.Join(parts, "; "))
+				return nil, fmt.Errorf("cannot detach addon because module(s) are still installed in %s — please uninstall them in Odoo first", strings.Join(parts, "; "))
 			}
 		}
 	}
@@ -753,7 +753,7 @@ PYEOF`, db.Name, mode)
 			results = append(results, CleanMissingModulesResult{
 				DBName:           db.Name,
 				Status:           "skipped",
-				Message:          "Skipped (bukan database Odoo terinisialisasi atau gagal mengakses odoo shell)",
+				Message:          "Skipped (not an initialized Odoo database or failed to access odoo shell)",
 				Mode:             mode,
 				DetectedMissing:  []string{},
 				Removed:          []string{},
@@ -787,7 +787,7 @@ PYEOF`, db.Name, mode)
 			results = append(results, CleanMissingModulesResult{
 				DBName:           db.Name,
 				Status:           "skipped",
-				Message:          "Skipped (bukan database Odoo terinisialisasi atau output tidak terbaca)",
+				Message:          "Skipped (not an initialized Odoo database or output could not be parsed)",
 				Mode:             mode,
 				DetectedMissing:  []string{},
 				Removed:          []string{},

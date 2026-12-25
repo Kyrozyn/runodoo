@@ -296,10 +296,10 @@ export function DatabaseInstanceDetail({
         <div className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-800">
           <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 text-amber-600" />
           <div>
-            <strong>Shared PostgreSQL Mode:</strong> Instance ini berbagi container{' '}
-            <code className="rounded bg-amber-100 px-1 py-0.5 font-mono">{instance.dbContainerName}</code> dengan
-            shared instance lainnya. Perubahan parameter konfigurasi atau restart PostgreSQL akan memengaruhi semua
-            shared instance.
+            <strong>Shared PostgreSQL Mode:</strong> This instance shares container{' '}
+            <code className="rounded bg-amber-100 px-1 py-0.5 font-mono">{instance.dbContainerName}</code> with other
+            shared instances. Changing configuration parameters or restarting PostgreSQL will affect all shared
+            instances.
           </div>
         </div>
       )}
@@ -344,7 +344,7 @@ export function DatabaseInstanceDetail({
           <div className="mt-2 text-xl font-bold text-slate-900">
             {metrics ? `${metrics.cacheHitRatio.toFixed(2)}%` : '—'}
           </div>
-          <div className="mt-1 text-xs text-slate-500">Target ideal &ge; 99% untuk performa optimal</div>
+          <div className="mt-1 text-xs text-slate-500">Ideal target &ge; 99% for optimal performance</div>
         </div>
 
         <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
@@ -500,7 +500,7 @@ export function DatabaseInstanceDetail({
                 <button
                   disabled={!!busyAction}
                   onClick={async () => {
-                    if (!confirm(`Neutralize database "${db.name}"? Ini akan menonaktifkan cron, mail server, dan payment providers untuk environment dev/staging.`)) return
+                    if (!confirm(`Neutralize database "${db.name}"? This disables cron jobs, mail servers, and payment providers for dev/staging.`)) return
                     setBusyAction(`neutralize:${db.name}`)
                     try {
                       const job = await api.neutralizeDatabase(instance.id, db.name)
@@ -568,8 +568,8 @@ export function DatabaseInstanceDetail({
             <div>
               <h2 className="text-base font-semibold text-slate-900">PostgreSQL Configuration Tuning</h2>
               <p className="text-xs text-slate-500">
-                Ubah parameter melalui <code className="rounded bg-slate-100 px-1">ALTER SYSTEM SET</code>. Parameter{' '}
-                <code className="rounded bg-slate-100 px-1">postmaster</code> membutuhkan Restart PostgreSQL agar aktif.
+                Modify parameters via <code className="rounded bg-slate-100 px-1">ALTER SYSTEM SET</code>. Parameters with context{' '}
+                <code className="rounded bg-slate-100 px-1">postmaster</code> require a PostgreSQL restart to take effect.
               </p>
             </div>
           </div>

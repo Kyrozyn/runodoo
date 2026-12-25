@@ -101,7 +101,7 @@ export function RestoreParallelOptions({
               onChange={() => onChangeParallelSql(false)}
             />
             <span>
-              <strong>Standard + Session Tuning (Aman)</strong> — 1 koneksi <code>psql</code> dengan{' '}
+              <strong>Standard + Session Tuning (Safe)</strong> — 1 <code>psql</code> connection with{' '}
               <code>synchronous_commit=off</code>, <code>maintenance_work_mem</code> besar, dan paralel{' '}
               <code>CREATE INDEX</code> ({effectiveJobs} worker).
             </span>
@@ -118,7 +118,7 @@ export function RestoreParallelOptions({
             <span>
               <strong>Parallel SQL Splitter (Maksimal — Multi-koneksi)</strong> — memecah blok{' '}
               <code>COPY</code> standar <code>pg_dump</code> ke <strong>{effectiveJobs} koneksi paralel</strong>{' '}
-              + Session Tuning (otomatis fallback ke Standard jika format SQL bukan standar <code>pg_dump</code>).
+              + Session Tuning (automatically falls back to Standard if the SQL format is not standard <code>pg_dump</code>).
             </span>
           </label>
         </div>
@@ -184,7 +184,7 @@ export function RestoreParallelOptions({
         </div>
       </div>
       <p className="text-[11px] text-slate-500">
-        Default menggunakan semua core yang tersedia ({hostCores} core) untuk mempercepat restore. Kurangi jika server sedang dipakai production.
+        Defaults to all available CPU cores ({hostCores} cores) to speed up restore. Lower this if the server is serving production traffic.
       </p>
     </div>
   )
@@ -216,7 +216,7 @@ export function RestoreIndexOptions({
           }
         />
         <span>
-          <strong>Skip regular indexes (<code>CREATE INDEX</code>)</strong> — mempercepat restore dengan melewati pembuatan index non-unique; <code>PRIMARY KEY</code> &amp; <code>UNIQUE INDEX</code> tetap dibuat.
+          <strong>Skip regular indexes (<code>CREATE INDEX</code>)</strong> — speeds up restore by skipping non-unique indexes; <code>PRIMARY KEY</code> &amp; <code>UNIQUE INDEX</code> are still created.
         </span>
       </label>
       <label className="flex items-start gap-2.5 cursor-pointer">
@@ -233,7 +233,7 @@ export function RestoreIndexOptions({
           }
         />
         <span>
-          <strong>Skip ALL indexes (termasuk <code>UNIQUE INDEX</code>)</strong> — paling cepat; melewati seluruh <code>CREATE INDEX</code> &amp; <code>CREATE UNIQUE INDEX</code> (<code>PRIMARY KEY</code> &amp; <code>CONSTRAINT</code> tetap dibuat).
+          <strong>Skip ALL indexes (including <code>UNIQUE INDEX</code>)</strong> — fastest; skips all <code>CREATE INDEX</code> &amp; <code>CREATE UNIQUE INDEX</code> (<code>PRIMARY KEY</code> &amp; <code>CONSTRAINT</code> are still created).
         </span>
       </label>
     </div>

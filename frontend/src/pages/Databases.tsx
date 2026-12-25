@@ -290,7 +290,7 @@ export function Databases({ notify }: { notify: (msg: string, type?: 'success' |
                   <button
                     disabled={!!busyKey}
                     onClick={async () => {
-                      if (!confirm(`Neutralize database "${db.name}"? Ini akan menonaktifkan cron, mail server, dan payment providers untuk environment dev/staging.`)) return
+                      if (!confirm(`Neutralize database "${db.name}"? This disables cron jobs, mail servers, and payment providers for dev/staging.`)) return
                       setBusyKey(`neutralize:${db.name}`)
                       try {
                         const job = await api.neutralizeDatabase(db.instanceId!, db.name)

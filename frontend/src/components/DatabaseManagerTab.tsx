@@ -325,8 +325,8 @@ export function DatabaseManagerTab({
             </div>
             <p className="text-xs text-slate-500 mt-0.5">
               {isShared
-                ? 'Instance ini memakai Shared PostgreSQL. Satu container pgAdmin akan dipakai bersama oleh semua instance Shared PostgreSQL (cukup deploy sekali).'
-                : `Deploy instance pgAdmin 4 khusus untuk app ini. Koneksi ke PostgreSQL (${instance.dbContainerName}) otomatis terkonfigurasi via servers.json.`}
+                ? 'This instance uses Shared PostgreSQL. One shared pgAdmin container serves all Shared PostgreSQL instances (deploy once).'
+                : `Deploy a dedicated pgAdmin 4 instance for this app. Connection to PostgreSQL (${instance.dbContainerName}) is automatically configured via servers.json.`}
             </p>
           </div>
         </div>
@@ -346,7 +346,7 @@ export function DatabaseManagerTab({
             </div>
             <div>
               <label className="mb-1 block text-xs font-medium text-slate-700">
-                pgAdmin Password <span className="text-slate-400 font-normal">(kosong = auto-generate)</span>
+                pgAdmin Password <span className="text-slate-400 font-normal">(blank = auto-generate)</span>
               </label>
               <input
                 type="text"
@@ -412,7 +412,7 @@ export function DatabaseManagerTab({
 
           {installProgress?.status === 'failed' && installProgress.error && (
             <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
-              <strong>Deploy gagal:</strong> {installProgress.error}
+              <strong>Deploy failed:</strong> {installProgress.error}
             </div>
           )}
 
@@ -715,7 +715,7 @@ export function DatabaseManagerTab({
                   <button
                     type="button"
                     disabled={busy !== null || d.domain.trim().toLowerCase().endsWith('.local')}
-                    title={d.domain.trim().toLowerCase().endsWith('.local') ? 'SSL tidak didukung untuk domain .local (HTTP saja)' : undefined}
+                    title={d.domain.trim().toLowerCase().endsWith('.local') ? 'SSL is not supported for .local domains (HTTP only)' : undefined}
                     onClick={() => handleIssueSSL(d.domain)}
                     className="rounded border border-slate-300 px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 cursor-pointer"
                   >

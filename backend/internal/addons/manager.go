@@ -251,7 +251,7 @@ func (m *Manager) DeleteRepo(id string) error {
 			}
 		}
 		if len(attachedTo) > 0 {
-			return fmt.Errorf("tidak bisa menghapus addon '%s' karena masih ter-attach ke instance Odoo: [%s] — silakan detach terlebih dahulu di halaman detail instance", repoName, strings.Join(attachedTo, ", "))
+			return fmt.Errorf("cannot delete addon '%s' because it is still attached to Odoo instance(s): [%s] — please detach it from the instance detail page first", repoName, strings.Join(attachedTo, ", "))
 		}
 
 		st.AddonRepos = append(st.AddonRepos[:idx], st.AddonRepos[idx+1:]...)

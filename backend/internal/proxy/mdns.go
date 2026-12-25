@@ -257,7 +257,7 @@ func (m *Manager) MDNSLogs(ctx context.Context, tail int) (string, error) {
 		tail = 150
 	}
 	if _, err := m.docker.InspectContainer(ctx, m.cfg.MDNSContainer); err != nil {
-		return "Container runodoo-mdns belum berjalan. Aktifkan atau klik Start untuk memulai.", nil
+		return "Container runodoo-mdns is not running yet. Enable it or click Start to begin.", nil
 	}
 	return m.docker.ContainerLogs(ctx, m.cfg.MDNSContainer, tail)
 }

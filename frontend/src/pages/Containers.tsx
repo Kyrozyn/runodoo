@@ -232,21 +232,20 @@ export function Containers({ notify }: { notify: (msg: string, type?: 'success' 
               <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 text-amber-600" />
               <div className="space-y-1">
                 <p>
-                  Anda akan melakukan <strong>{confirmAction.action.toUpperCase()}</strong> pada container{' '}
+                  You are about to perform <strong>{confirmAction.action.toUpperCase()}</strong> on container{' '}
                   <code className="rounded bg-amber-100 px-1 py-0.5 font-mono">{confirmAction.name}</code> (role:{' '}
                   <strong>{confirmAction.role}</strong>).
                 </p>
                 {confirmAction.role === 'postgres-shared' && (
                   <p>
-                    <strong>Perhatian:</strong> Container ini dipakai bersama oleh semua Odoo instance mode{' '}
-                    <em>shared</em>. Menghentikan atau me-restart container ini akan memutus koneksi database seluruh
-                    shared instance.
+                    <strong>Warning:</strong> This container is shared by all Odoo instances running in{' '}
+                    <em>shared</em> mode. Stopping or restarting it will disconnect all shared instance databases.
                   </p>
                 )}
                 {(confirmAction.role === 'proxy' || confirmAction.role === 'nginx') && (
                   <p>
-                    <strong>Perhatian:</strong> Container reverse proxy ini melayani akses domain/SSL ke panel dan
-                    instance Odoo.
+                    <strong>Warning:</strong> This reverse proxy container handles domain/SSL access to the panel and
+                    Odoo instances.
                   </p>
                 )}
               </div>

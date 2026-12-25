@@ -31,7 +31,7 @@ export function RestoreAnalyzePanel({
     return (
       <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-3 text-xs text-slate-600">
         <Loader2 className="h-4 w-4 animate-spin text-[#714B67]" />
-        Menganalisa isi file backup (Database, Filestore, Addons)...
+        Analyzing backup archive (Database, Filestore, Addons)...
       </div>
     )
   }
@@ -39,7 +39,7 @@ export function RestoreAnalyzePanel({
   if (error) {
     return (
       <div className="rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-700">
-        Gagal menganalisa backup: {error}
+        Failed analyzing backup: {error}
       </div>
     )
   }
@@ -62,7 +62,7 @@ export function RestoreAnalyzePanel({
   return (
     <div className="space-y-3 rounded-lg border border-slate-200 bg-slate-50/70 p-3.5 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="font-semibold text-slate-800">Hasil Analisa Backup</div>
+        <div className="font-semibold text-slate-800">Backup Analysis Results</div>
         <span
           className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold ${
             inspection.backupMode === 'full'
@@ -75,9 +75,9 @@ export function RestoreAnalyzePanel({
       </div>
 
       <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-slate-500">
-        <span>Ukuran arsip: <strong className="text-slate-700">{formatBytes(inspection.sizeBytes)}</strong></span>
+        <span>Archive size: <strong className="text-slate-700">{formatBytes(inspection.sizeBytes)}</strong></span>
         {inspection.dbName && (
-          <span>DB asal: <strong className="text-slate-700">{inspection.dbName}</strong></span>
+          <span>Source DB: <strong className="text-slate-700">{inspection.dbName}</strong></span>
         )}
         {inspection.odooVersion && (
           <span>Odoo: <strong className="text-slate-700">{inspection.odooVersion}</strong></span>
@@ -85,7 +85,7 @@ export function RestoreAnalyzePanel({
       </div>
 
       <div className="space-y-2 pt-1">
-        <div className="text-[11px] font-medium text-slate-600">Pilih komponen yang mau di-restore:</div>
+        <div className="text-[11px] font-medium text-slate-600">Select components to restore:</div>
 
         {/* Database */}
         <label
@@ -110,12 +110,12 @@ export function RestoreAnalyzePanel({
                 <Database className="h-3.5 w-3.5 text-[#714B67]" /> Database (PostgreSQL)
               </span>
               <span className="font-mono text-[11px] text-slate-500">
-                {inspection.hasDb ? formatBytes(inspection.dbDumpSize) : 'Tidak ada'}
+                {inspection.hasDb ? formatBytes(inspection.dbDumpSize) : 'Not found'}
               </span>
             </div>
             {inspection.hasDb && (
               <div className="text-[11px] text-slate-500">
-                Akan me-replace Target Database Name yang dipilih.
+                Will replace the selected Target Database Name.
               </div>
             )}
           </div>
@@ -145,8 +145,8 @@ export function RestoreAnalyzePanel({
               </span>
               <span className="font-mono text-[11px] text-slate-500">
                 {inspection.hasFilestore
-                  ? `${inspection.filestoreFiles} file • ${formatBytes(inspection.filestoreSize)}`
-                  : 'Tidak ada'}
+                  ? `${inspection.filestoreFiles} file(s) • ${formatBytes(inspection.filestoreSize)}`
+                  : 'Not found'}
               </span>
             </div>
           </div>
@@ -181,8 +181,8 @@ export function RestoreAnalyzePanel({
                 </span>
                 <span className="font-mono text-[11px] text-slate-500">
                   {inspection.hasAddons
-                    ? `${inspection.addons.length} repo • ${formatBytes(inspection.addonsSize)}`
-                    : 'Tidak ada'}
+                    ? `${inspection.addons.length} repo(s) • ${formatBytes(inspection.addonsSize)}`
+                    : 'Not found'}
                 </span>
               </div>
             </div>
@@ -197,7 +197,7 @@ export function RestoreAnalyzePanel({
                     <span className="font-mono">{a.name}</span>
                     {a.hasGit && <span className="rounded bg-emerald-50 px-1 text-[10px] text-emerald-700">.git</span>}
                     {a.alreadyExist && (
-                      <span className="rounded bg-amber-100 px-1 text-[10px] text-amber-800">sudah ada</span>
+                      <span className="rounded bg-amber-100 px-1 text-[10px] text-amber-800">already exists</span>
                     )}
                   </span>
                   <span className="font-mono text-slate-400">
@@ -209,7 +209,7 @@ export function RestoreAnalyzePanel({
               {selection.restoreAddons && (
                 <div className="pt-2">
                   <label className="mb-1 block text-[11px] font-medium text-slate-700">
-                    Jika nama repo/folder addons sudah ada:
+                    If an addon repository/folder already exists:
                   </label>
                   <select
                     disabled={disabled}
@@ -219,9 +219,9 @@ export function RestoreAnalyzePanel({
                     }
                     className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
                   >
-                    <option value="overwrite">Timpa (Overwrite) folder yang ada &amp; attach</option>
-                    <option value="skip">Lewati (Skip) yang sudah ada, tetap attach</option>
-                    <option value="copy">Buat baru (Copy dengan suffix tanggal) &amp; attach</option>
+                    <option value="overwrite">Overwrite existing folder &amp; attach</option>
+                    <option value="skip">Skip existing, keep attached</option>
+                    <option value="copy">Create new copy (with timestamp suffix) &amp; attach</option>
                   </select>
                 </div>
               )}
@@ -232,7 +232,7 @@ export function RestoreAnalyzePanel({
 
       {!anySelected && (
         <div className="rounded-md border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-[11px] text-rose-700">
-          Pilih minimal 1 komponen (Database, Filestore, atau Addons) untuk di-restore.
+          Select at least 1 component (Database, Filestore, or Addons) to restore.
         </div>
       )}
     </div>

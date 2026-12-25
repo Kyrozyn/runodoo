@@ -134,7 +134,7 @@ export function BackupJobDetail({
                 type="button"
                 disabled={cancelling}
                 onClick={async () => {
-                  if (!confirm('Batalkan paksa proses ini? Proses restore/backup yang sedang berjalan akan dihentikan.')) return
+                  if (!confirm('Force-cancel this job? The running restore/backup process will be stopped.')) return
                   setCancelling(true)
                   try {
                     const updated = await api.cancelBackupJob(job.id)
@@ -156,7 +156,7 @@ export function BackupJobDetail({
                 type="button"
                 disabled={cancelling}
                 onClick={async () => {
-                  if (!confirm('Hapus riwayat job ini?')) return
+                  if (!confirm('Delete this job history?')) return
                   setCancelling(true)
                   try {
                     await api.deleteBackupJob(job.id)
@@ -168,7 +168,7 @@ export function BackupJobDetail({
                 }}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1 text-xs font-medium text-slate-700 hover:bg-rose-50 hover:text-rose-700 hover:border-rose-200 disabled:opacity-60 cursor-pointer"
               >
-                <Trash2 className="h-3.5 w-3.5" /> Hapus Riwayat
+                <Trash2 className="h-3.5 w-3.5" /> Delete History
               </button>
             )}
           </div>
@@ -238,13 +238,13 @@ export function BackupJobDetail({
                   <div className="space-y-1 text-xs text-amber-900">
                     <div className="text-sm font-bold">Perbedaan Versi PostgreSQL Terdeteksi</div>
                     <p>
-                      File dump menggunakan format{' '}
+                      The dump file uses format{' '}
                       <code className="rounded bg-amber-100 px-1.5 py-0.5 font-mono font-semibold">
-                        {job.dumpFormatVer ? `v${job.dumpFormatVer}` : 'lebih baru'}
+                        {job.dumpFormatVer ? `v${job.dumpFormatVer}` : 'newer'}
                       </code>{' '}
-                      yang tidak didukung oleh container PostgreSQL saat ini (
+                      which is not supported by the current PostgreSQL container (
                       <code className="rounded bg-amber-100 px-1.5 py-0.5 font-mono">{job.currentDbImage || 'postgres:16-alpine'}</code>).
-                      Database target belum diubah. Pilih tindakan berikut:
+                      The target database has not been modified yet. Choose one of the following actions:
                     </p>
                   </div>
                 </div>
@@ -260,7 +260,7 @@ export function BackupJobDetail({
                         const updated = await api.resolveBackupJobMismatch(job.id, 'convert')
                         setJob(updated)
                       } catch (err) {
-                        setError(err instanceof Error ? err.message : 'Gagal memilih konversi SQL')
+                        setError(err instanceof Error ? err.message : 'Failed selecting SQL conversion')
                       } finally {
                         setResolving(false)
                       }
@@ -268,7 +268,7 @@ export function BackupJobDetail({
                     className="inline-flex items-center gap-1.5 rounded-lg bg-[#714B67] px-4 py-2 text-xs font-semibold text-white hover:bg-[#5c3c54] disabled:opacity-60 cursor-pointer"
                   >
                     {resolving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
-                    Konversi ke .sql dulu ({job.targetDbImage || 'postgres:17-alpine'})
+                    Convert to .sql first ({job.targetDbImage || 'postgres:17-alpine'})
                   </button>
 
                   {job.canUpgradeDb && (
@@ -281,28 +281,28 @@ export function BackupJobDetail({
                       }}
                       className="inline-flex items-center gap-1.5 rounded-lg border border-rose-300 bg-rose-50 px-4 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-60 cursor-pointer"
                     >
-                      Ubah versi DB ke {job.targetDbImage || 'postgres:17-alpine'} &amp; Hapus Semua Data
+                      Upgrade DB version to {job.targetDbImage || 'postgres:17-alpine'} &amp; Wipe All Data
                     </button>
                   )}
                 </div>
 
                 {!job.canUpgradeDb && (
                   <p className="text-[11px] text-amber-800">
-                    Mode Shared / Remote PostgreSQL tidak mendukung upgrade versi container otomatis — hanya opsi konversi ke <code>.sql</code> yang tersedia.
+                    Shared / Remote PostgreSQL mode does not support automatic container version upgrades — only the <code>.sql</code> conversion option is available.
                   </p>
                 )}
 
                 {job.canUpgradeDb && showUpgradeConfirm && (
                   <div className="rounded-lg border border-rose-300 bg-rose-50 p-4 space-y-3 text-xs text-rose-900">
                     <div className="font-bold text-rose-800">
-                      Peringatan Keras: Seluruh Database di Container Dedicated Akan Dihapus!
+                      Severe Warning: All Databases in the Dedicated Container Will Be Deleted!
                     </div>
                     <p>
-                      Tindakan ini akan menghapus seluruh folder <code>pgdata</code> pada instance{' '}
-                      <strong className="font-mono">{job.instanceName}</strong>, mengganti image ke{' '}
-                      <strong className="font-mono">{job.targetDbImage || 'postgres:17-alpine'}</strong>, lalu me-restore{' '}
-                      <strong className="font-mono">{job.dbName}</strong>. Ketik{' '}
-                      <code className="rounded bg-rose-100 px-1.5 py-0.5 font-mono font-bold">{job.instanceName}</code> untuk konfirmasi:
+                      This action will wipe the entire <code>pgdata</code> folder on instance{' '}
+                      <strong className="font-mono">{job.instanceName}</strong>, switch the image to{' '}
+                      <strong className="font-mono">{job.targetDbImage || 'postgres:17-alpine'}</strong>, then restore{' '}
+                      <strong className="font-mono">{job.dbName}</strong>. Type{' '}
+                      <code className="rounded bg-rose-100 px-1.5 py-0.5 font-mono font-bold">{job.instanceName}</code> to confirm:
                     </p>
                     <div className="flex flex-wrap items-center gap-2">
                       <input
@@ -323,7 +323,7 @@ export function BackupJobDetail({
                             setJob(updated)
                             setShowUpgradeConfirm(false)
                           } catch (err) {
-                            setError(err instanceof Error ? err.message : 'Gagal memulai upgrade PostgreSQL')
+                            setError(err instanceof Error ? err.message : 'Failed starting PostgreSQL upgrade')
                           } finally {
                             setResolving(false)
                           }
@@ -331,7 +331,7 @@ export function BackupJobDetail({
                         className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-50 cursor-pointer"
                       >
                         {resolving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
-                        Konfirmasi: Hapus Semua &amp; Upgrade ke {job.targetDbImage || 'postgres:17-alpine'}
+                        Confirm: Wipe All &amp; Upgrade to {job.targetDbImage || 'postgres:17-alpine'}
                       </button>
                     </div>
                   </div>
@@ -400,7 +400,7 @@ export function BackupJobDetail({
                     <button
                       type="button"
                       onClick={async () => {
-                        if (!confirm('Kosongkan isi log pada riwayat job ini?')) return
+                        if (!confirm('Clear logs from this job history?')) return
                         try {
                           const updated = await api.clearBackupJobLogs(job.id)
                           setJob(updated)

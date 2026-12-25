@@ -415,7 +415,7 @@ export function Settings({ notify }: { notify: (msg: string, type?: 'success' | 
               />
               {isLocalRoot && (
                 <p className="mt-1 text-[11px] text-amber-700">
-                  Domain .local wajib 1 label tanpa subdomain (contoh: panel.local).
+                  .local domains must be a single label without subdomains (e.g. panel.local).
                 </p>
               )}
             </div>
@@ -445,7 +445,7 @@ export function Settings({ notify }: { notify: (msg: string, type?: 'success' | 
               </label>
               {isLocalRoot ? (
                 <p className="ml-6 mt-0.5 text-xs text-amber-700">
-                  SSL Let's Encrypt tidak didukung untuk domain .local (HTTP saja).
+                  Let's Encrypt SSL is not supported for .local domains (HTTP only).
                 </p>
               ) : !settings?.panelHasSsl && (
                 <p className="ml-6 mt-0.5 text-xs text-slate-500">
@@ -482,7 +482,7 @@ export function Settings({ notify }: { notify: (msg: string, type?: 'success' | 
             <button
               type="button"
               disabled={busy || !rootDomain || isLocalRoot}
-              title={isLocalRoot ? "SSL Let's Encrypt tidak didukung untuk domain .local (HTTP saja)." : undefined}
+              title={isLocalRoot ? "Let's Encrypt SSL is not supported for .local domains (HTTP only)." : undefined}
               onClick={handleEnableSsl}
               className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50 px-4 py-2 text-sm font-medium text-emerald-700 hover:bg-emerald-100 disabled:opacity-50 cursor-pointer"
             >
@@ -564,8 +564,8 @@ export function Settings({ notify }: { notify: (msg: string, type?: 'success' | 
           </div>
 
           <p className="text-xs text-slate-500">
-            Menjalankan container <code>runodoo-mdns</code> (<code>network_mode: host</code>) untuk menyiarkan domain{' '}
-            <code>.local</code> 1 label (contoh: <code>panel.local</code>, <code>odoo.local</code>) via HTTP di subnet LAN yang sama.
+            Runs container <code>runodoo-mdns</code> (<code>network_mode: host</code>) to broadcast single-label{' '}
+            <code>.local</code> domains (e.g. <code>panel.local</code>, <code>odoo.local</code>) over HTTP on the same LAN subnet.
           </p>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -638,8 +638,8 @@ export function Settings({ notify }: { notify: (msg: string, type?: 'success' | 
             if ((mdnsEnabled || isRunning) && activeHosts.length === 0) {
               return (
                 <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-                  Belum ada domain <code>.local</code> yang dikonfigurasi. Tambahkan domain <code>.local</code> (contoh:{' '}
-                  <code>panel.local</code> di Root Domain atau custom domain pada Odoo App) agar mulai disiarkan.
+                  No <code>.local</code> domains configured yet. Add a <code>.local</code> domain (e.g.{' '}
+                  <code>panel.local</code> in Root Domain or as a custom domain on an Odoo App) to start broadcasting.
                 </p>
               )
             }
@@ -802,7 +802,7 @@ export function Settings({ notify }: { notify: (msg: string, type?: 'success' | 
           </span>
         </div>
         <p className="text-xs text-slate-500">
-          Jika diaktifkan, IP yang gagal login melebihi batas akan diblokir sementara untuk mencegah serangan brute-force.
+          When enabled, IPs exceeding the failed login limit will be temporarily blocked to prevent brute-force attacks.
         </p>
         <form onSubmit={handleSaveSecurity} className="space-y-3 max-w-md">
           <label className="flex items-center gap-2 text-sm text-slate-700 cursor-pointer">
@@ -867,7 +867,7 @@ export function Settings({ notify }: { notify: (msg: string, type?: 'success' | 
           </span>
         </div>
         <p className="text-xs text-slate-500">
-          Tambahkan kode 6-digit dari aplikasi Authenticator (Google Authenticator, Bitwarden, Authy, 1Password) saat login.
+          Require a 6-digit code from an Authenticator app (Google Authenticator, Bitwarden, Authy, 1Password) when signing in.
         </p>
 
         {settings?.totpEnabled ? (
@@ -904,7 +904,7 @@ export function Settings({ notify }: { notify: (msg: string, type?: 'success' | 
           <form onSubmit={handleEnable2FA} className="space-y-4">
             <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 space-y-3 text-xs">
               <div className="font-semibold text-slate-700">
-                1. Scan QR Code atau masukkan Setup Key ke Authenticator App Anda:
+                1. Scan the QR Code or enter the Setup Key into your Authenticator App:
               </div>
               <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4">
                 {totpSetup.qrDataUrl && (
@@ -939,7 +939,7 @@ export function Settings({ notify }: { notify: (msg: string, type?: 'success' | 
             </div>
             <div>
               <label className="mb-1 block text-xs font-medium text-slate-700">
-                2. Masukkan kode 6-digit dari Authenticator App untuk verifikasi:
+                2. Enter the 6-digit code from your Authenticator App to verify:
               </label>
               <input
                 type="text"
