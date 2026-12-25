@@ -1,8 +1,26 @@
 # RunOdoo — Self-Hosted PaaS Control Panel for Odoo
 
-**RunOdoo** is a lightweight, self-hosted PaaS control panel purpose-built for deploying and managing **Odoo Community (17, 18, 19, and 20)**, PostgreSQL databases, custom addons, Nginx reverse proxies with Let's Encrypt SSL, Docker containers, interactive container terminals, and automated backups — all from a single web dashboard.
+![Odoo 17-20](https://img.shields.io/badge/Odoo-17%20|%2018%20|%2019%20|%2020-714B67?style=flat-square)
+![Backend Go](https://img.shields.io/badge/Backend-Go-00ADD8?style=flat-square&logo=go&logoColor=white)
+![Frontend React](https://img.shields.io/badge/Frontend-React%20%2B%20Vite-61DAFB?style=flat-square&logo=react&logoColor=black)
+![Nginx 1.30](https://img.shields.io/badge/Nginx-1.30%20Stable-009639?style=flat-square&logo=nginx&logoColor=white)
+![Docker](https://img.shields.io/badge/Docker-Ready-2496ED?style=flat-square&logo=docker&logoColor=white)
 
-Built with a **Go** backend (single lightweight static binary with minimal RAM footprint, ideal for small VPS instances, Google Cloud `e2-micro`, and **Google Container-Optimized OS**) and a **React (Vite + Tailwind CSS)** frontend.
+> **Deploy and manage Odoo 17–20 on any VPS in minutes — without wrestling with Docker Compose, Nginx configs, or fragile backups.**
+
+**RunOdoo Community** is a lightweight, self-hosted PaaS control panel built for developers, homelabbers, and Odoo implementors. Powered by a single **Go** static binary (tiny RAM footprint — runs comfortably even on `e2-micro` VPS instances and **Google Cloud Container-Optimized OS**) and a modern **React + Tailwind CSS** dashboard.
+
+---
+
+## Why RunOdoo?
+
+| Task | Manual Docker Compose | RunOdoo |
+| :--- | :--- | :--- |
+| Multi-version Odoo (17–20) | Hand-edit YAML, ports, and `odoo.conf` | One-click deploy with auto resource tuning |
+| Domains, WebSockets & SSL | Manual Nginx + Certbot renewals | Built-in **Nginx 1.30** proxy & 1-click Let's Encrypt |
+| Custom Addons & Modules | SSH, `git pull`, restart, manual `-u` | Git/ZIP manager, Python libs & live streaming `odoo -u` |
+| Backups & Restore | `pg_dump` + `tar` scripts + manual restore | **Full Backup** (DB + Filestore + Addons incl. `.git`) & **Analyze-before-Restore** |
+| Observability | Wire Prometheus/Loki/Grafana yourself | 1-click per-instance monitoring stack & live Web Terminal |
 
 ---
 
@@ -91,9 +109,11 @@ docker compose up -d --build
   - Recursive `__manifest__.py` scanning and automatic `addons_path` generation per instance.
   - **Update Apps List**, **Clean Missing Apps** (checks `addons_path` vs. `ir.module.module` per database and removes stale uninstalled records with a detailed breakdown), **Python Libs** manager (`pip` inside `/var/lib/odoo/.local`), and **CLI Module Upgrade (`odoo -u`)** with **real-time streaming CLI output**.
 
-- **Backup & Cross-Instance Restore (DB + Filestore `.zip`)**
-  - Standard Odoo `.zip` backups (`dump.sql` + `filestore/` + `manifest.json`), with 1-click download, **cross-instance restore** (choose any target instance & database name), and upload-and-restore.
-  - **Scheduled Cron Backups** with built-in schedule templates (15m, 30m, hourly, daily, weekly, monthly, yearly, or custom cron) and configurable retention policies.
+- **Full Backup, Selective Restore & Cross-Instance Restore (`.zip`)**
+  - Choose **Standard Backup** (`dump.sql` + `filestore/` + `manifest.json`, 100% Odoo-compatible) or **Full Backup** (also bundles attached custom addons **including `.git/`**).
+  - **Analyze-before-Restore** for both saved archives and uploaded files: inspect archive contents (DB, Filestore, Addon repos, `.git` presence, conflicts) and choose to restore **all 3 components or any subset** — including addons conflict handling (**Overwrite**, **Skip**, or **Copy**) with automatic instance attach.
+  - **Scheduled Cron Backups** (15m, 30m, hourly, daily, weekly, monthly, yearly, or custom cron) with retention policies and Standard/Full mode toggle.
+  - **Safe Instance Deletion**: separate confirmation checkboxes to delete persistent disk data/filestore and PostgreSQL databases (drops DBs & role on Shared PG, or keeps/removes the Dedicated PG container & `pgdata`).
 
 - **Control Panel Security & 2FA (`Settings → Security & 2FA`)**
   - Mandatory default password change on first login (minimum 10 characters) and JWT session revocation (`TokenVersion` + **Revoke Other Sessions**).
@@ -198,3 +218,17 @@ RunOdoo stores all persistent state, instance data, and proxy/SSL configs under 
 ├── install-runodoo.sh      # Automated installer for Google COS & standard Linux
 └── reset-password-runodoo.sh # Admin password reset CLI utility
 ```
+
+---
+
+## RunOdoo Editions
+
+Looking for remote databases or multi-node orchestration? RunOdoo comes in three editions built on the same lightweight core:
+
+| Edition | Architecture | Key Additions |
+| :--- | :--- | :--- |
+| **Community** *(this repo)* | Single server (local Odoo + local PostgreSQL) | Multi-version Odoo (17–20), Nginx 1.30 + SSL, Addons, Full Backup & Analyze-before-Restore, Monitoring, 2FA |
+| **Pro** | Local Odoo + **Remote PostgreSQL via SSH** | Direct TLS & Encrypted SSH Tunnel, Deploy Without DB & Live Switch/Migrate DB, Grafana Disk Delta, Monitoring Config Editor (`grafana.db`), White-Label Branding |
+| **SaaS** | **Remote Odoo App Nodes + Remote PostgreSQL** | Multi-node server roles (`App`, `DB`, `App + DB`), hardware specs probing, centralized Nginx proxy & tunnel ports, remote addons sync, remote Web Terminal & filestore streaming |
+
+> Interested in **RunOdoo Pro** or **RunOdoo SaaS**? Reach out via GitHub (`@Kyrozyn`).
