@@ -81,7 +81,7 @@ func (m *Manager) ensureNginxContainer(ctx context.Context) (bool, error) {
 		return false, nil
 	}
 
-	image := "nginx:1.27-alpine"
+	image := "nginx:1.30-alpine"
 	if !m.docker.ImageExists(ctx, image) {
 		if err := m.docker.PullImage(ctx, image); err != nil {
 			return false, err
