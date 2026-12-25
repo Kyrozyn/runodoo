@@ -102,6 +102,28 @@ export function DatabaseManagerTab({
     load()
   }, [instance.id])
 
+  // Auto-poll pgAdmin HTTP readiness while container is running but still warming up
+  useEffect(() => {
+    if (!status?.config.installed || status.containerStatus !== 'running' || status.ready !== false) return
+    let active = true
+    const timer = setInterval(async () => {
+      try {
+        const res = await api.pgadminStatus(instance.id)
+        if (!active) return
+        setStatus(res)
+        if (res.ready !== false || res.containerStatus !== 'running') {
+          clearInterval(timer)
+        }
+      } catch {
+        // Ignore transient polling errors
+      }
+    }, 3000)
+    return () => {
+      active = false
+      clearInterval(timer)
+    }
+  }, [instance.id, status?.config.installed, status?.containerStatus, status?.ready])
+
   useEffect(() => {
     if (installProgress?.status !== 'deploying') return
     let active = true
@@ -452,7 +474,13 @@ export function DatabaseManagerTab({
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <h3 className="text-sm font-bold text-slate-900">pgAdmin 4 ({status.config.containerName})</h3>
-                <StatusBadge status={status.containerStatus} />
+                {status.containerStatus === 'running' && status.ready === false ? (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800">
+                    <Loader2 className="h-3 w-3 animate-spin" /> Starting...
+                  </span>
+                ) : (
+                  <StatusBadge status={status.containerStatus} />
+                )}
                 {isShared && (
                   <span className="rounded-full bg-purple-100 px-2 py-0.5 text-[10px] font-semibold text-[#714B67]">
                     Shared PostgreSQL
@@ -467,14 +495,25 @@ export function DatabaseManagerTab({
 
           <div className="flex flex-wrap items-center gap-2">
             {primaryHref && status.containerStatus === 'running' && (
-              <a
-                href={primaryHref}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#714B67] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#5c3c54]"
-              >
-                <ExternalLink className="h-3.5 w-3.5" /> Open pgAdmin
-              </a>
+              status.ready === false ? (
+                <button
+                  type="button"
+                  disabled
+                  title="pgAdmin is still starting up and initializing"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#714B67]/60 px-3.5 py-1.5 text-xs font-semibold text-white cursor-not-allowed"
+                >
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" /> Starting...
+                </button>
+              ) : (
+                <a
+                  href={primaryHref}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#714B67] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#5c3c54]"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" /> Open pgAdmin
+                </a>
+              )
             )}
             <button
               type="button"
@@ -527,6 +566,14 @@ export function DatabaseManagerTab({
             </button>
           </div>
         </div>
+        {status.containerStatus === 'running' && status.ready === false && (
+          <div className="flex items-start gap-2.5 rounded-lg border border-amber-200 bg-amber-50/80 px-3.5 py-2.5 text-xs text-amber-900">
+            <Loader2 className="h-4 w-4 shrink-0 animate-spin mt-0.5 text-amber-600" />
+            <div>
+              <strong>pgAdmin is still starting up and initializing.</strong> First boot usually takes 15–30 seconds before it can accept connections. This page checks automatically and will unlock <strong>Open pgAdmin</strong> as soon as it is ready.
+            </div>
+          </div>
+        )}
       </div>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">

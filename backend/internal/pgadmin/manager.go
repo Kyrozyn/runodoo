@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"net/mail"
 	"os"
 	"path/filepath"
@@ -40,6 +41,7 @@ type PGAdminStatus struct {
 	Shared           bool                 `json:"shared"`
 	Config           models.PGAdminConfig `json:"config"`
 	ContainerStatus  string               `json:"containerStatus"`
+	Ready            bool                 `json:"ready"`
 	PrimaryURL       string               `json:"primaryUrl"`
 	RootSubdomainURL string               `json:"rootSubdomainUrl"`
 	DBHost           string               `json:"dbHost"`
@@ -165,8 +167,29 @@ func (m *Manager) Status(ctx context.Context, inst models.OdooInstance) PGAdminS
 	}
 
 	cStatus := "not_found"
+	ready := false
 	if insp, err := m.docker.InspectContainer(ctx, cfg.ContainerName); err == nil {
 		cStatus = insp.State.Status
+		if !cfg.Installed {
+			cfg.Installed = true
+			if binds, ok := insp.HostConfig.PortBindings["80/tcp"]; ok && len(binds) > 0 && binds[0].HostPort != "" {
+				if p, pErr := strconv.Atoi(binds[0].HostPort); pErr == nil && p > 0 {
+					cfg.ExposePort = true
+					cfg.HTTPPort = p
+				}
+			}
+			for _, envLine := range insp.Config.Env {
+				if strings.HasPrefix(envLine, "PGADMIN_DEFAULT_EMAIL=") && cfg.Email == "" {
+					cfg.Email = strings.TrimPrefix(envLine, "PGADMIN_DEFAULT_EMAIL=")
+				} else if strings.HasPrefix(envLine, "PGADMIN_DEFAULT_PASSWORD=") && cfg.Password == "" {
+					cfg.Password = strings.TrimPrefix(envLine, "PGADMIN_DEFAULT_PASSWORD=")
+				}
+			}
+			_ = m.savePGAdminConfig(inst, cfg)
+		}
+		if cStatus == "running" {
+			ready = probePGAdminReady(ctx, cfg.ContainerName)
+		}
 	}
 
 	dbHost, dbUser, _, _, _ := m.dbCredsForPGAdmin(inst)
@@ -174,6 +197,7 @@ func (m *Manager) Status(ctx context.Context, inst models.OdooInstance) PGAdminS
 		Shared:          isSharedMode(inst),
 		Config:          cfg,
 		ContainerStatus: cStatus,
+		Ready:           ready,
 		DBHost:          dbHost,
 		DBUser:          dbUser,
 	}
@@ -201,6 +225,25 @@ func (m *Manager) Status(ctx context.Context, inst models.OdooInstance) PGAdminS
 		res.PrimaryURL = fmt.Sprintf(":%d", cfg.HTTPPort)
 	}
 	return res
+}
+
+func probePGAdminReady(ctx context.Context, containerName string) bool {
+	if strings.TrimSpace(containerName) == "" {
+		return false
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+	defer cancel()
+	req, err := http.NewRequestWithContext(probeCtx, http.MethodGet, fmt.Sprintf("http://%s:80/misc/ping", containerName), nil)
+	if err != nil {
+		return false
+	}
+	client := &http.Client{Timeout: 1500 * time.Millisecond}
+	resp, err := client.Do(req)
+	if err != nil {
+		return false
+	}
+	_ = resp.Body.Close()
+	return resp.StatusCode >= 200 && resp.StatusCode < 400
 }
 
 func (m *Manager) writePGAdminFiles(inst models.OdooInstance, cfg models.PGAdminConfig) error {

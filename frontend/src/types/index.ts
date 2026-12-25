@@ -164,6 +164,7 @@ export interface PGAdminStatus {
   shared?: boolean
   config: PGAdminConfig
   containerStatus: string
+  ready?: boolean
   primaryUrl: string
   rootSubdomainUrl: string
   dbHost: string
