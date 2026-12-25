@@ -284,8 +284,8 @@ export const api = {
     }),
   updateInstance: (id: string, payload: Record<string, unknown>) =>
     request<OdooInstance>(`/api/instances/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
-  deleteInstance: (id: string, deleteData: boolean) =>
-    request<{ ok: boolean }>(`/api/instances/${id}?deleteData=${deleteData}`, { method: 'DELETE' }),
+  deleteInstance: (id: string, deleteData: boolean, deleteDb = false) =>
+    request<{ ok: boolean }>(`/api/instances/${id}?deleteData=${deleteData}&deleteDb=${deleteDb}`, { method: 'DELETE' }),
   startInstance: (id: string) => request<{ ok: boolean }>(`/api/instances/${id}/start`, { method: 'POST' }),
   stopInstance: (id: string) => request<{ ok: boolean }>(`/api/instances/${id}/stop`, { method: 'POST' }),
   restartInstance: (id: string) => request<{ ok: boolean }>(`/api/instances/${id}/restart`, { method: 'POST' }),

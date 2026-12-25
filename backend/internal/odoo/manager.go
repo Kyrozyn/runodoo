@@ -437,15 +437,24 @@ func (m *Manager) UpdateInstance(ctx context.Context, idOrName string, req Updat
 }
 
 // DeleteInstance removes the Odoo container, optionally its dedicated Postgres, data dir, and Nginx vhost.
-func (m *Manager) DeleteInstance(ctx context.Context, idOrName string, deleteData bool) error {
+func (m *Manager) DeleteInstance(ctx context.Context, idOrName string, deleteData bool, deleteDBArg ...bool) error {
+	deleteDB := len(deleteDBArg) > 0 && deleteDBArg[0]
 	inst, ok := m.store.FindInstance(idOrName)
 	if !ok {
 		return fmt.Errorf("instance not found")
 	}
 
 	_ = m.docker.RemoveContainer(ctx, inst.ContainerName, true)
-	if inst.DBMode == models.DBModeDedicated {
-		_ = m.docker.RemoveContainer(ctx, inst.DBContainerName, true)
+	if deleteDB {
+		switch inst.DBMode {
+		case models.DBModeDedicated:
+			_ = m.docker.RemoveContainer(ctx, inst.DBContainerName, true)
+			_ = os.RemoveAll(filepath.Join(m.cfg.InstancesDir(), inst.Name, "pgdata"))
+		case models.DBModeShared:
+			if err := m.db.DropInstanceDatabasesAndRole(ctx, inst); err != nil {
+				return fmt.Errorf("instance container removed, but failed dropping database(s): %w", err)
+			}
+		}
 	}
 
 	if err := m.store.Update(func(s *models.State) error {
@@ -462,7 +471,20 @@ func (m *Manager) DeleteInstance(ctx context.Context, idOrName string, deleteDat
 	}
 
 	if deleteData {
-		_ = os.RemoveAll(filepath.Join(m.cfg.InstancesDir(), inst.Name))
+		instDir := filepath.Join(m.cfg.InstancesDir(), inst.Name)
+		if inst.DBMode == models.DBModeDedicated && !deleteDB {
+			// Preserve pgdata when user chose to keep the dedicated PostgreSQL database
+			if entries, err := os.ReadDir(instDir); err == nil {
+				for _, e := range entries {
+					if e.Name() == "pgdata" {
+						continue
+					}
+					_ = os.RemoveAll(filepath.Join(instDir, e.Name()))
+				}
+			}
+		} else {
+			_ = os.RemoveAll(instDir)
+		}
 	}
 
 	_ = m.proxy.SyncAll(ctx)

@@ -20,6 +20,7 @@ export function Instances({
   const [cardBusy, setCardBusy] = useState<Record<string, string>>({})
   const [deleteTarget, setDeleteTarget] = useState<OdooInstance | null>(null)
   const [deleteData, setDeleteData] = useState(false)
+  const [deleteDb, setDeleteDb] = useState(false)
   const [deleting, setDeleting] = useState(false)
 
   // Create form state
@@ -110,6 +111,7 @@ export function Instances({
   const openDeleteModal = (e: React.MouseEvent, inst: OdooInstance) => {
     e.stopPropagation()
     setDeleteData(false)
+    setDeleteDb(false)
     setDeleteTarget(inst)
   }
 
@@ -119,7 +121,7 @@ export function Instances({
     setDeleting(true)
     setCardBusy((prev) => ({ ...prev, [inst.id]: 'delete' }))
     try {
-      await api.deleteInstance(inst.id, deleteData)
+      await api.deleteInstance(inst.id, deleteData, deleteDb)
       notify(`Instance "${inst.name}" deleted`)
       setDeleteTarget(null)
       await load()
@@ -463,7 +465,7 @@ export function Instances({
           <p className="text-sm text-slate-600">
             Apakah Anda yakin ingin menghapus instance Odoo{' '}
             <span className="font-semibold text-slate-900">{deleteTarget?.name}</span>?
-            Container Odoo{deleteTarget?.dbMode === 'dedicated' ? ' dan container PostgreSQL dedicated' : ''} akan dihentikan dan dihapus.
+            Container Odoo akan dihentikan dan dihapus.
           </p>
 
           <label className="flex items-start gap-2.5 rounded-lg border border-rose-200 bg-rose-50/70 p-3 text-xs text-rose-800 cursor-pointer">
@@ -478,6 +480,24 @@ export function Instances({
               <strong>Hapus juga data persisten &amp; filestore di disk</strong> (tidak bisa dikembalikan).
             </span>
           </label>
+
+          {deleteTarget && deleteTarget.dbMode !== 'none' && (
+            <label className="flex items-start gap-2.5 rounded-lg border border-rose-200 bg-rose-50/70 p-3 text-xs text-rose-800 cursor-pointer">
+              <input
+                type="checkbox"
+                className="mt-0.5"
+                checked={deleteDb}
+                disabled={deleting}
+                onChange={(e) => setDeleteDb(e.target.checked)}
+              />
+              <span>
+                <strong>Hapus juga database PostgreSQL</strong>{' '}
+                {deleteTarget.dbMode === 'dedicated'
+                  ? '(container PostgreSQL dedicated & folder pgdata akan dihapus; jika tidak dicentang, container DB tetap dibiarkan berjalan).'
+                  : `(semua database milik instance & role "${deleteTarget.dbUser || deleteTarget.name}" di Shared PostgreSQL akan di-drop; tidak bisa dikembalikan).`}
+              </span>
+            </label>
+          )}
 
           <div className="flex justify-end gap-2 pt-2">
             <button

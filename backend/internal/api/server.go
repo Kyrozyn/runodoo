@@ -865,7 +865,8 @@ func (s *Server) handleUpdateInstance(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleDeleteInstance(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	deleteData := r.URL.Query().Get("deleteData") == "true"
-	if err := s.odoo.DeleteInstance(r.Context(), id, deleteData); err != nil {
+	deleteDb := r.URL.Query().Get("deleteDb") == "true"
+	if err := s.odoo.DeleteInstance(r.Context(), id, deleteData, deleteDb); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}

@@ -574,6 +574,55 @@ func (m *Manager) DropDatabase(ctx context.Context, inst models.OdooInstance, db
 	return nil
 }
 
+// DropInstanceDatabasesAndRole drops every PostgreSQL database belonging to inst
+// and then drops inst.DBUser role (used when deleting a shared-DB instance).
+// It does NOT remove filestore directories on disk.
+func (m *Manager) DropInstanceDatabasesAndRole(ctx context.Context, inst models.OdooInstance) error {
+	if inst.DBMode == models.DBModeNone || inst.DBContainerName == "" {
+		return nil
+	}
+	dbs, err := m.ListInstanceDatabases(ctx, inst)
+	if err != nil {
+		return fmt.Errorf("failed listing databases to drop: %w", err)
+	}
+	pgUser, pgPass := m.adminCredsForInstance(inst)
+	env := []string{"PGPASSWORD=" + pgPass}
+
+	for _, d := range dbs {
+		if !validDBName.MatchString(d.Name) {
+			continue
+		}
+		termSQL := fmt.Sprintf(`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '%s' AND pid <> pg_backend_pid();`, escapeSQL(d.Name))
+		_, _, _ = m.docker.Exec(ctx, inst.DBContainerName, []string{
+			"psql", "-U", pgUser, "-d", "postgres", "-c", termSQL,
+		}, env)
+
+		dropSQL := fmt.Sprintf(`DROP DATABASE IF EXISTS "%s";`, d.Name)
+		out, code, dErr := m.docker.Exec(ctx, inst.DBContainerName, []string{
+			"psql", "-U", pgUser, "-d", "postgres", "-v", "ON_ERROR_STOP=1", "-c", dropSQL,
+		}, env)
+		if dErr != nil {
+			return fmt.Errorf("failed dropping database %q: %w", d.Name, dErr)
+		}
+		if code != 0 {
+			return fmt.Errorf("failed dropping database %q: %s", d.Name, strings.TrimSpace(out))
+		}
+	}
+
+	role := strings.TrimSpace(inst.DBUser)
+	if role != "" && validDBName.MatchString(role) && !strings.EqualFold(role, "postgres") && !strings.EqualFold(role, pgUser) {
+		termRoleSQL := fmt.Sprintf(`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = '%s' AND pid <> pg_backend_pid();`, escapeSQL(role))
+		_, _, _ = m.docker.Exec(ctx, inst.DBContainerName, []string{
+			"psql", "-U", pgUser, "-d", "postgres", "-c", termRoleSQL,
+		}, env)
+		dropRoleSQL := fmt.Sprintf(`DROP ROLE IF EXISTS "%s";`, role)
+		_, _, _ = m.docker.Exec(ctx, inst.DBContainerName, []string{
+			"psql", "-U", pgUser, "-d", "postgres", "-c", dropRoleSQL,
+		}, env)
+	}
+	return nil
+}
+
 // TerminateDatabaseConnections terminates active PostgreSQL backend connections on dbName.
 func (m *Manager) TerminateDatabaseConnections(ctx context.Context, inst models.OdooInstance, dbName string) {
 	if !validDBName.MatchString(dbName) {
