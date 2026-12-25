@@ -87,6 +87,7 @@ func main() {
 	backupMgr.SetAddonAttachHook(func(ctx context.Context, inst models.OdooInstance, repoIDs []string) error {
 		_, err := odooMgr.UpdateInstance(ctx, inst.ID, odoo.UpdateInstanceRequest{
 			AddonRepoIDs: repoIDs,
+			Redeploy:     true,
 		})
 		return err
 	})

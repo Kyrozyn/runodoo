@@ -223,6 +223,9 @@ export function RestoreAnalyzePanel({
                     <option value="skip">Skip existing, keep attached</option>
                     <option value="copy">Create new copy (with timestamp suffix) &amp; attach</option>
                   </select>
+                  <p className="mt-1.5 text-[11px] text-amber-700">
+                    Odoo will automatically redeploy after restore so addon volumes &amp; <code>addons_path</code> are mounted (brief downtime).
+                  </p>
                 </div>
               )}
             </div>
