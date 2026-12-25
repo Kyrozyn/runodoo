@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import { ExternalLink, Loader2, Play, Plus, RefreshCw, RotateCw, Square, Trash2 } from 'lucide-react'
 import { api } from '../api/client'
-import type { AddonRepo, DBMode, OdooInstance, OdooVersion, OdooVersionInfo } from '../types'
+import type { DBMode, OdooInstance, OdooVersion, OdooVersionInfo } from '../types'
 import { Modal, StatusBadge } from '../components/UI'
 
 export function Instances({
@@ -13,7 +13,6 @@ export function Instances({
 }) {
   const [instances, setInstances] = useState<OdooInstance[]>([])
   const [versions, setVersions] = useState<OdooVersionInfo[]>([])
-  const [addons, setAddons] = useState<AddonRepo[]>([])
   const [loading, setLoading] = useState(true)
   const [showCreate, setShowCreate] = useState(false)
   const [creating, setCreating] = useState(false)
@@ -33,19 +32,16 @@ export function Instances({
   const [httpPort, setHttpPort] = useState('')
   const [useRootSubdomain, setUseRootSubdomain] = useState(true)
   const [customDomain, setCustomDomain] = useState('')
-  const [selectedAddons, setSelectedAddons] = useState<string[]>([])
 
   const load = async () => {
     setLoading(true)
     try {
-      const [insts, vers, ads] = await Promise.all([
+      const [insts, vers] = await Promise.all([
         api.listInstances(),
         api.versions(),
-        api.listAddons(),
       ])
       setInstances(Array.isArray(insts) ? insts : [])
       setVersions(Array.isArray(vers) ? vers : [])
-      setAddons(Array.isArray(ads) ? ads : [])
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Failed loading instances', 'error')
     } finally {
@@ -71,7 +67,7 @@ export function Instances({
         httpPort: httpPort ? parseInt(httpPort, 10) : 0,
         useRootSubdomain,
         customDomain: customDomain || undefined,
-        addonRepoIds: selectedAddons,
+        addonRepoIds: [],
       })
       notify(`Deployment started for "${created.name}"!`)
       setShowCreate(false)
@@ -79,7 +75,6 @@ export function Instances({
       setCustomImage('')
       setAdminPassword('')
       setCustomDomain('')
-      setSelectedAddons([])
       onSelectInstance(created.id)
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Failed creating instance', 'error')
@@ -409,34 +404,6 @@ export function Instances({
             </div>
           </div>
 
-          {addons.length > 0 && (
-            <div>
-              <label className="mb-1.5 block text-xs font-medium text-slate-700">Attach Addons Repositories</label>
-              <div className="flex flex-wrap gap-2">
-                {addons.map((a) => {
-                  const checked = selectedAddons.includes(a.id)
-                  return (
-                    <button
-                      type="button"
-                      key={a.id}
-                      onClick={() =>
-                        setSelectedAddons((prev) =>
-                          checked ? prev.filter((x) => x !== a.id) : [...prev, a.id]
-                        )
-                      }
-                      className={`rounded-lg border px-3 py-1.5 text-xs font-medium cursor-pointer ${
-                        checked
-                          ? 'border-[#714B67] bg-purple-50 text-[#714B67]'
-                          : 'border-slate-300 bg-white text-slate-600'
-                      }`}
-                    >
-                      {a.name} ({a.modules.length} mods)
-                    </button>
-                  )
-                })}
-              </div>
-            </div>
-          )}
 
           <div className="flex justify-end gap-2 pt-2">
             <button

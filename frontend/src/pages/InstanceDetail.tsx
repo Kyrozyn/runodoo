@@ -61,6 +61,9 @@ export function InstanceDetail({
   const [dbSubTab, setDbSubTab] = useState<'list' | 'manager'>('list')
   const [dbs, setDbs] = useState<DatabaseInfo[]>([])
   const [allAddons, setAllAddons] = useState<AddonRepo[]>([])
+  const [addonSearch, setAddonSearch] = useState('')
+  const [addonPage, setAddonPage] = useState(1)
+  const [addonPageSize, setAddonPageSize] = useState(10)
   const [logs, setLogs] = useState('')
   const [logAutoRefresh, setLogAutoRefresh] = useState(true)
   const logPreRef = useRef<HTMLPreElement | null>(null)
@@ -1933,7 +1936,7 @@ export function InstanceDetail({
                               {(r.stalledModules?.length || 0) > 0 && (
                                 <div>
                                   <span className="font-medium text-purple-700">
-                                    Modul Pending / Stalled ({r.stalledModules.length}):{' '}
+                                    Pending / Stalled Modules ({r.stalledModules.length}):{' '}
                                   </span>
                                   <div className="mt-1 flex flex-wrap gap-1">
                                     {r.stalledModules.map((m) => (
@@ -1958,7 +1961,7 @@ export function InstanceDetail({
                 {cleanResult.output && (
                   <details className="text-xs">
                     <summary className="cursor-pointer font-medium text-slate-600 hover:text-slate-900">
-                      Lihat log detail odoo shell
+                      View odoo shell log details
                     </summary>
                     <pre className="mt-2 max-h-48 overflow-auto rounded-lg bg-slate-950 p-3 font-mono text-[11px] text-slate-200 whitespace-pre-wrap">
                       {cleanResult.output}
@@ -1969,37 +1972,167 @@ export function InstanceDetail({
             )}
             {allAddons.length === 0 ? (
               <p className="text-xs text-slate-500">No addon repositories in library yet. Add Git repos or upload ZIPs in the Addons page.</p>
-            ) : (
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                {allAddons.map((repo) => {
-                  const attached = (inst.addonRepoIds || []).includes(repo.id)
-                  return (
-                    <div
-                      key={repo.id}
-                      className={`flex items-center justify-between rounded-lg border p-3.5 ${
-                        attached ? 'border-[#714B67] bg-purple-50/40' : 'border-slate-200'
-                      }`}
-                    >
-                      <div>
-                        <div className="font-medium text-sm text-slate-900">{repo.name}</div>
-                        <div className="text-xs text-slate-500">{repo.modules.length} modules ({repo.sourceType})</div>
-                      </div>
-                      <button
-                        disabled={busy}
-                        onClick={() => handleToggleAddon(repo.id)}
-                        className={`rounded-lg px-3 py-1.5 text-xs font-semibold cursor-pointer ${
-                          attached
-                            ? 'bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100'
-                            : 'bg-[#714B67] text-white hover:bg-[#5c3c54]'
-                        }`}
-                      >
-                        {attached ? 'Detach' : 'Attach & Redeploy'}
-                      </button>
+            ) : (() => {
+              const q = addonSearch.trim().toLowerCase()
+              const filtered = allAddons.filter((repo) => {
+                if (!q) return true
+                if (repo.name.toLowerCase().includes(q)) return true
+                if ((repo.gitUrl || '').toLowerCase().includes(q)) return true
+                if (repo.sourceType.toLowerCase().includes(q)) return true
+                return repo.modules.some(
+                  (m) =>
+                    m.technicalName.toLowerCase().includes(q) ||
+                    (m.name || '').toLowerCase().includes(q)
+                )
+              })
+              const sorted = [...filtered].sort((a, b) => {
+                const aAtt = (inst.addonRepoIds || []).includes(a.id) ? 0 : 1
+                const bAtt = (inst.addonRepoIds || []).includes(b.id) ? 0 : 1
+                if (aAtt !== bAtt) return aAtt - bAtt
+                return a.name.localeCompare(b.name)
+              })
+              const totalPages = Math.max(1, Math.ceil(sorted.length / addonPageSize))
+              const safePage = Math.min(addonPage, totalPages)
+              const startIdx = (safePage - 1) * addonPageSize
+              const pageRows = sorted.slice(startIdx, startIdx + addonPageSize)
+              return (
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="relative w-full sm:w-72">
+                      <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-400" />
+                      <input
+                        type="text"
+                        value={addonSearch}
+                        onChange={(e) => {
+                          setAddonSearch(e.target.value)
+                          setAddonPage(1)
+                        }}
+                        placeholder="Search repo, module, or Git URL..."
+                        className="w-full rounded-lg border border-slate-300 bg-white py-1.5 pl-8 pr-3 text-xs focus:border-slate-400 focus:outline-none"
+                      />
                     </div>
-                  )
-                })}
-              </div>
-            )}
+                    <div className="flex items-center gap-2 text-xs text-slate-500">
+                      <span>Rows per page:</span>
+                      <select
+                        value={addonPageSize}
+                        onChange={(e) => {
+                          setAddonPageSize(Number(e.target.value))
+                          setAddonPage(1)
+                        }}
+                        className="rounded-md border border-slate-300 bg-white px-2 py-1 text-xs text-slate-700"
+                      >
+                        <option value={10}>10</option>
+                        <option value={50}>50</option>
+                        <option value={100}>100</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="overflow-x-auto rounded-lg border border-slate-200">
+                    <table className="w-full text-left text-xs">
+                      <thead className="border-b border-slate-200 bg-slate-50 text-[11px] uppercase text-slate-500">
+                        <tr>
+                          <th className="px-4 py-2.5">Repository</th>
+                          <th className="px-4 py-2.5">Source</th>
+                          <th className="px-4 py-2.5">Modules</th>
+                          <th className="px-4 py-2.5">Status</th>
+                          <th className="px-4 py-2.5 text-right">Action</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {pageRows.map((repo) => {
+                          const attached = (inst.addonRepoIds || []).includes(repo.id)
+                          return (
+                            <tr
+                              key={repo.id}
+                              className={attached ? 'bg-purple-50/40' : 'hover:bg-slate-50'}
+                            >
+                              <td className="px-4 py-2.5">
+                                <div className="font-medium text-slate-900">{repo.name}</div>
+                                {repo.gitUrl && (
+                                  <div className="font-mono text-[11px] text-slate-400 truncate max-w-xs" title={repo.gitUrl}>
+                                    {repo.gitUrl}
+                                  </div>
+                                )}
+                              </td>
+                              <td className="px-4 py-2.5">
+                                <span className="rounded bg-slate-100 px-2 py-0.5 text-[11px] font-medium uppercase text-slate-600">
+                                  {repo.sourceType}
+                                </span>
+                              </td>
+                              <td className="px-4 py-2.5 font-mono text-slate-600">
+                                {repo.modules.length}
+                              </td>
+                              <td className="px-4 py-2.5">
+                                {attached ? (
+                                  <span className="inline-flex items-center rounded-full border border-[#714B67]/40 bg-purple-50 px-2 py-0.5 text-[11px] font-semibold text-[#714B67]">
+                                    Attached
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex items-center rounded-full bg-slate-100 px-2 py-0.5 text-[11px] text-slate-500">
+                                    Available
+                                  </span>
+                                )}
+                              </td>
+                              <td className="px-4 py-2.5 text-right">
+                                <button
+                                  disabled={busy}
+                                  onClick={() => handleToggleAddon(repo.id)}
+                                  className={`rounded-lg px-3 py-1.5 text-xs font-semibold cursor-pointer disabled:opacity-50 ${
+                                    attached
+                                      ? 'bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100'
+                                      : 'bg-[#714B67] text-white hover:bg-[#5c3c54]'
+                                  }`}
+                                >
+                                  {attached ? 'Detach' : 'Attach & Redeploy'}
+                                </button>
+                              </td>
+                            </tr>
+                          )
+                        }}
+                        {pageRows.length === 0 && (
+                          <tr>
+                            <td colSpan={5} className="px-4 py-6 text-center text-xs text-slate-500">
+                              No addon repositories match "{addonSearch}".
+                            </td>
+                          </tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {sorted.length > 0 && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+                      <span>
+                        Showing {startIdx + 1}–{Math.min(startIdx + addonPageSize, sorted.length)} of {sorted.length}
+                        {q ? ` (filtered from ${allAddons.length})` : ''}
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={safePage <= 1}
+                          onClick={() => setAddonPage((p) => Math.max(1, p - 1))}
+                          className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
+                        >
+                          Prev
+                        </button>
+                        <span className="px-1 font-mono text-slate-600">
+                          {safePage} / {totalPages}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={safePage >= totalPages}
+                          onClick={() => setAddonPage((p) => Math.min(totalPages, p + 1))}
+                          className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
+                        >
+                          Next
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )
+            })()}
           </div>
 
           <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-3">
