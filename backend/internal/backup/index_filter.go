@@ -16,6 +16,31 @@ type RestoreOptions struct {
 	ParallelJobs      int    // 0 = all host CPU cores; used by pg_restore -j & SQL tuning/splitter
 	ParallelSQL       bool   // split standard pg_dump .sql COPY blocks across N parallel psql connections
 	MismatchAction    string // "", "convert", "upgrade"
+	RestoreDB         *bool  // nil defaults to true
+	RestoreFilestore  *bool  // nil defaults to true
+	RestoreAddons     *bool  // nil defaults to false
+	AddonConflictMode string // "overwrite", "skip", "copy"
+}
+
+func (o RestoreOptions) wantDB() bool {
+	if o.RestoreDB == nil {
+		return true
+	}
+	return *o.RestoreDB
+}
+
+func (o RestoreOptions) wantFilestore() bool {
+	if o.RestoreFilestore == nil {
+		return true
+	}
+	return *o.RestoreFilestore
+}
+
+func (o RestoreOptions) wantAddons() bool {
+	if o.RestoreAddons == nil {
+		return false
+	}
+	return *o.RestoreAddons
 }
 
 // resolveParallelJobs clamps the requested pg_restore -j count to [1, runtime.NumCPU()],

@@ -154,7 +154,10 @@ type BackupRecord struct {
 	FilePath     string    `json:"filePath"`
 	SizeBytes    int64     `json:"sizeBytes"`
 	HasFilestore bool      `json:"hasFilestore"`
-	Source       string    `json:"source"` // manual, scheduled, uploaded
+	HasAddons    bool      `json:"hasAddons,omitempty"`
+	AddonNames   []string  `json:"addonNames,omitempty"`
+	BackupMode   string    `json:"backupMode,omitempty"` // standard, full
+	Source       string    `json:"source"`               // manual, scheduled, uploaded
 	CreatedAt    time.Time `json:"createdAt"`
 }
 
@@ -165,10 +168,45 @@ type BackupSchedule struct {
 	DBName         string     `json:"dbName"`
 	CronExpression string     `json:"cronExpression"` // e.g., "0 2 * * *"
 	RetentionCount int        `json:"retentionCount"`
+	IncludeAddons  bool       `json:"includeAddons,omitempty"`
 	Enabled        bool       `json:"enabled"`
 	LastRunAt      *time.Time `json:"lastRunAt,omitempty"`
 	LastStatus     string     `json:"lastStatus,omitempty"`
 	CreatedAt      time.Time  `json:"createdAt"`
+}
+
+// BackupInspectionAddon summarizes one addon repo discovered inside a backup archive.
+type BackupInspectionAddon struct {
+	Name         string `json:"name"`
+	SourceType   string `json:"sourceType,omitempty"`
+	GitURL       string `json:"gitUrl,omitempty"`
+	GitBranch    string `json:"gitBranch,omitempty"`
+	FileCount    int    `json:"fileCount"`
+	SizeBytes    int64  `json:"sizeBytes"`
+	HasGit       bool   `json:"hasGit"`
+	AlreadyExist bool   `json:"alreadyExist"`
+}
+
+// BackupInspection describes the analyzed contents of a backup archive before restoring.
+type BackupInspection struct {
+	Token          string                  `json:"token,omitempty"`
+	BackupID       string                  `json:"backupId,omitempty"`
+	FileName       string                  `json:"fileName"`
+	SizeBytes      int64                   `json:"sizeBytes"`
+	DBName         string                  `json:"dbName,omitempty"`
+	OdooVersion    string                  `json:"odooVersion,omitempty"`
+	BackupMode     string                  `json:"backupMode"` // standard, full, addons_only, filestore_only, unknown
+	HasDB          bool                    `json:"hasDb"`
+	DBDumpSize     int64                   `json:"dbDumpSize"`
+	HasFilestore   bool                    `json:"hasFilestore"`
+	FilestoreFiles int                     `json:"filestoreFiles"`
+	FilestoreSize  int64                   `json:"filestoreSize"`
+	HasAddons      bool                    `json:"hasAddons"`
+	Addons         []BackupInspectionAddon `json:"addons"`
+	AddonsFiles    int                     `json:"addonsFiles"`
+	AddonsSize     int64                   `json:"addonsSize"`
+	CreatedAt      string                  `json:"createdAt,omitempty"`
+	CreatedBy      string                  `json:"createdBy,omitempty"`
 }
 
 type BackupJobType string
@@ -215,6 +253,11 @@ type BackupJob struct {
 	ScheduleID       string          `json:"scheduleId,omitempty"`
 	Retention         int             `json:"retention,omitempty"`
 	Neutralize        bool            `json:"neutralize,omitempty"`
+	IncludeAddons     bool            `json:"includeAddons,omitempty"`
+	RestoreDB         *bool           `json:"restoreDb,omitempty"`
+	RestoreFilestore  *bool           `json:"restoreFilestore,omitempty"`
+	RestoreAddons     *bool           `json:"restoreAddons,omitempty"`
+	AddonConflictMode string          `json:"addonConflictMode,omitempty"` // overwrite, skip, copy
 	SkipIndexes       bool            `json:"skipIndexes,omitempty"`
 	SkipUniqueIndexes bool            `json:"skipUniqueIndexes,omitempty"`
 	ParallelJobs      int             `json:"parallelJobs,omitempty"`

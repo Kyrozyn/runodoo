@@ -84,6 +84,12 @@ func main() {
 	dbMgr := database.NewManager(cfg, st, dc)
 	odooMgr := odoo.NewManager(cfg, st, dc, dbMgr, addonMgr, proxyMgr)
 	backupMgr := backup.NewManager(cfg, st, dc, dbMgr)
+	backupMgr.SetAddonAttachHook(func(ctx context.Context, inst models.OdooInstance, repoIDs []string) error {
+		_, err := odooMgr.UpdateInstance(ctx, inst.ID, odoo.UpdateInstanceRequest{
+			AddonRepoIDs: repoIDs,
+		})
+		return err
+	})
 	monMgr := monitoring.NewManager(cfg, st, dc, dbMgr, proxyMgr)
 	pgadminMgr := pgadmin.NewManager(cfg, st, dc, dbMgr, proxyMgr)
 

@@ -182,7 +182,11 @@ func (s *Server) Routes() http.Handler {
 	protected.HandleFunc("DELETE /api/instances/{id}/filestore/staging/{stagingId}", s.handleFilestoreDiscardStaging)
 	protected.HandleFunc("POST /api/instances/{id}/filestore/fix-permissions", s.handleFilestoreFixPermissions)
 	protected.HandleFunc("GET /api/backups/{id}/download", s.handleDownloadBackup)
+	protected.HandleFunc("GET /api/backups/{id}/inspect", s.handleInspectBackup)
 	protected.HandleFunc("POST /api/backups/{id}/restore", s.handleRestoreBackup)
+	protected.HandleFunc("POST /api/backups/upload-inspect", s.handleUploadInspectBackup)
+	protected.HandleFunc("DELETE /api/backups/upload-inspect/{token}", s.handleDiscardInspectedUpload)
+	protected.HandleFunc("POST /api/backups/restore-uploaded", s.handleRestoreUploadedBackup)
 	protected.HandleFunc("POST /api/backups/upload-restore", s.handleUploadRestoreBackup)
 	protected.HandleFunc("DELETE /api/backups/{id}", s.handleDeleteBackup)
 	protected.HandleFunc("GET /api/backup-schedules", s.handleListSchedules)
@@ -1765,8 +1769,9 @@ func (s *Server) handleClearBackupJobLogs(w http.ResponseWriter, r *http.Request
 
 func (s *Server) handleCreateBackup(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		InstanceID string `json:"instanceId"`
-		DBName     string `json:"dbName"`
+		InstanceID    string `json:"instanceId"`
+		DBName        string `json:"dbName"`
+		IncludeAddons bool   `json:"includeAddons"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid request body")
@@ -1777,7 +1782,7 @@ func (s *Server) handleCreateBackup(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "instance not found")
 		return
 	}
-	job, err := s.backup.EnqueueBackup(inst, body.DBName, "manual", "", 0)
+	job, err := s.backup.EnqueueBackup(inst, body.DBName, "manual", "", 0, body.IncludeAddons)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
@@ -1808,6 +1813,10 @@ func (s *Server) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 		SkipUniqueIndexes bool   `json:"skipUniqueIndexes"`
 		ParallelJobs      int    `json:"parallelJobs"`
 		ParallelSQL       bool   `json:"parallelSql"`
+		RestoreDB         *bool  `json:"restoreDb"`
+		RestoreFilestore  *bool  `json:"restoreFilestore"`
+		RestoreAddons     *bool  `json:"restoreAddons"`
+		AddonConflictMode string `json:"addonConflictMode"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid request body")
@@ -1847,6 +1856,10 @@ func (s *Server) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 		SkipUniqueIndexes: body.SkipUniqueIndexes,
 		ParallelJobs:      body.ParallelJobs,
 		ParallelSQL:       body.ParallelSQL,
+		RestoreDB:         body.RestoreDB,
+		RestoreFilestore:  body.RestoreFilestore,
+		RestoreAddons:     body.RestoreAddons,
+		AddonConflictMode: body.AddonConflictMode,
 	})
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
@@ -1941,6 +1954,7 @@ func (s *Server) handleCreateSchedule(w http.ResponseWriter, r *http.Request) {
 		DBName         string `json:"dbName"`
 		CronExpression string `json:"cronExpression"`
 		RetentionCount int    `json:"retentionCount"`
+		IncludeAddons  bool   `json:"includeAddons"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid request body")
@@ -1965,6 +1979,7 @@ func (s *Server) handleCreateSchedule(w http.ResponseWriter, r *http.Request) {
 		DBName:         body.DBName,
 		CronExpression: body.CronExpression,
 		RetentionCount: body.RetentionCount,
+		IncludeAddons:  body.IncludeAddons,
 		Enabled:        true,
 		CreatedAt:      time.Now(),
 	}

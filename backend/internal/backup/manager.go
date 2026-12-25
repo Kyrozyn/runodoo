@@ -41,6 +41,15 @@ type Manager struct {
 	stopCh        chan struct{}
 	extHandlers   map[string]func(ctx context.Context, setStep func(string), addLog func(string)) error
 	activeCancels map[string]context.CancelFunc
+	attachAddons  func(ctx context.Context, inst models.OdooInstance, repoIDs []string) error
+}
+
+// SetAddonAttachHook registers a callback used after restoring addons from a backup
+// to attach the restored addon repositories to the target instance and refresh odoo.conf.
+func (m *Manager) SetAddonAttachHook(fn func(ctx context.Context, inst models.OdooInstance, repoIDs []string) error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.attachAddons = fn
 }
 
 func NewManager(cfg *config.Config, st *store.Store, dc *docker.Client, dbm *database.Manager) *Manager {
@@ -127,7 +136,7 @@ func (m *Manager) runScheduledBackup(sc models.BackupSchedule) {
 		return
 	}
 
-	if _, err := m.EnqueueBackup(inst, sc.DBName, "scheduled", sc.ID, sc.RetentionCount); err != nil {
+	if _, err := m.EnqueueBackup(inst, sc.DBName, "scheduled", sc.ID, sc.RetentionCount, sc.IncludeAddons); err != nil {
 		now := time.Now()
 		_ = m.store.Update(func(s *models.State) error {
 			for i := range s.BackupSchedules {
@@ -156,25 +165,27 @@ func (m *Manager) runScheduledBackup(sc models.BackupSchedule) {
 const maxPersistedJobs = 50
 
 // EnqueueBackup adds a backup creation job to the FIFO queue and returns immediately.
-func (m *Manager) EnqueueBackup(inst models.OdooInstance, dbName, source, scheduleID string, retention int) (*models.BackupJob, error) {
+func (m *Manager) EnqueueBackup(inst models.OdooInstance, dbName, source, scheduleID string, retention int, includeAddons ...bool) (*models.BackupJob, error) {
 	if strings.TrimSpace(dbName) == "" {
 		return nil, fmt.Errorf("database name is required")
 	}
 	if source == "" {
 		source = "manual"
 	}
+	full := len(includeAddons) > 0 && includeAddons[0]
 	job := models.BackupJob{
-		ID:           randomID(),
-		Type:         models.BackupJobCreate,
-		Source:       source,
-		Status:       models.BackupJobQueued,
-		InstanceID:   inst.ID,
-		InstanceName: inst.Name,
-		DBName:       strings.TrimSpace(dbName),
-		Step:         "Queued",
-		ScheduleID:   scheduleID,
-		Retention:    retention,
-		CreatedAt:    time.Now(),
+		ID:            randomID(),
+		Type:          models.BackupJobCreate,
+		Source:        source,
+		Status:        models.BackupJobQueued,
+		InstanceID:    inst.ID,
+		InstanceName:  inst.Name,
+		DBName:        strings.TrimSpace(dbName),
+		Step:          "Queued",
+		ScheduleID:    scheduleID,
+		Retention:     retention,
+		IncludeAddons: full,
+		CreatedAt:     time.Now(),
 	}
 	if err := m.enqueueJob(job); err != nil {
 		return nil, err
@@ -185,15 +196,18 @@ func (m *Manager) EnqueueBackup(inst models.OdooInstance, dbName, source, schedu
 // EnqueueRestore adds a restore job to the FIFO queue and returns immediately.
 func (m *Manager) EnqueueRestore(inst models.OdooInstance, zipPath, targetDBName, source, backupID, fileName string, cleanupZip bool, opts RestoreOptions) (*models.BackupJob, error) {
 	opts = opts.normalize()
-	if strings.TrimSpace(targetDBName) == "" {
+	if opts.wantDB() && strings.TrimSpace(targetDBName) == "" {
 		return nil, fmt.Errorf("target database name is required")
 	}
-	if opts.Neutralize {
+	if opts.wantDB() && opts.Neutralize {
 		checkCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		if err := m.db.EnsureOdooRunning(checkCtx, inst); err != nil {
 			return nil, fmt.Errorf("cannot queue restore with neutralization: %w", err)
 		}
+	}
+	if !opts.wantDB() && !opts.wantFilestore() && !opts.wantAddons() {
+		return nil, fmt.Errorf("select at least one component to restore (database, filestore, or addons)")
 	}
 	if source == "" {
 		source = "restore"
@@ -210,6 +224,10 @@ func (m *Manager) EnqueueRestore(inst models.OdooInstance, zipPath, targetDBName
 		FileName:          fileName,
 		Step:              "Queued",
 		Neutralize:        opts.Neutralize,
+		RestoreDB:         opts.RestoreDB,
+		RestoreFilestore:  opts.RestoreFilestore,
+		RestoreAddons:     opts.RestoreAddons,
+		AddonConflictMode: opts.AddonConflictMode,
 		SkipIndexes:       opts.SkipIndexes,
 		SkipUniqueIndexes: opts.SkipUniqueIndexes,
 		ParallelJobs:      opts.ParallelJobs,
@@ -488,7 +506,7 @@ func (m *Manager) executeJob(jobID string) {
 	switch job.Type {
 	case models.BackupJobCreate:
 		setStep("Dumping PostgreSQL database...")
-		rec, err := m.createBackupWithStep(ctx, inst, job.DBName, job.Source, setStep)
+		rec, err := m.createBackupWithStep(ctx, inst, job.DBName, job.Source, setStep, job.IncludeAddons)
 		if err != nil {
 			m.finishJobError(jobID, ctx, err)
 			m.finishScheduleStatus(job.ScheduleID, "error: "+err.Error())
@@ -534,6 +552,10 @@ func (m *Manager) executeJob(jobID string) {
 			ParallelJobs:      job.ParallelJobs,
 			ParallelSQL:       job.ParallelSQL,
 			MismatchAction:    job.MismatchAction,
+			RestoreDB:         job.RestoreDB,
+			RestoreFilestore:  job.RestoreFilestore,
+			RestoreAddons:     job.RestoreAddons,
+			AddonConflictMode: job.AddonConflictMode,
 		}, onProgress)
 		if err != nil {
 			var mmErr *dumpVersionMismatchError
@@ -835,7 +857,8 @@ func (m *Manager) CreateBackup(ctx context.Context, inst models.OdooInstance, db
 	return m.createBackupWithStep(ctx, inst, dbName, source, nil)
 }
 
-func (m *Manager) createBackupWithStep(ctx context.Context, inst models.OdooInstance, dbName, source string, onStep func(string)) (*models.BackupRecord, error) {
+func (m *Manager) createBackupWithStep(ctx context.Context, inst models.OdooInstance, dbName, source string, onStep func(string), includeAddons ...bool) (*models.BackupRecord, error) {
+	fullBackup := len(includeAddons) > 0 && includeAddons[0]
 	if dbName == "" {
 		return nil, fmt.Errorf("database name is required")
 	}
@@ -894,14 +917,57 @@ func (m *Manager) createBackupWithStep(ctx context.Context, inst models.OdooInst
 		return nil, err
 	}
 
+	// Collect attached addon repos if full backup requested
+	var attachedAddons []models.AddonRepo
+	var addonManifest []backupManifestAddon
+	var addonNames []string
+	if fullBackup && len(inst.AddonRepoIDs) > 0 {
+		repoByID := map[string]models.AddonRepo{}
+		for _, r := range m.store.Get().AddonRepos {
+			repoByID[r.ID] = r
+		}
+		seenFolder := map[string]bool{}
+		for _, id := range inst.AddonRepoIDs {
+			r, ok := repoByID[id]
+			if !ok || r.LocalPath == "" {
+				continue
+			}
+			folder := addonRepoFolderName(r)
+			if seenFolder[folder] {
+				continue
+			}
+			seenFolder[folder] = true
+			attachedAddons = append(attachedAddons, r)
+			addonNames = append(addonNames, folder)
+			addonManifest = append(addonManifest, backupManifestAddon{
+				Name:        folder,
+				SourceType:  r.SourceType,
+				GitURL:      r.GitURL,
+				GitBranch:   r.GitBranch,
+				ModuleCount: len(r.Modules),
+			})
+		}
+	}
+
+	backupMode := "standard"
+	if fullBackup {
+		backupMode = "full"
+	}
+
 	// Add manifest.json
-	manifestBytes, _ := json.MarshalIndent(map[string]any{
-		"odoo_dump":  "1",
-		"db_name":    dbName,
-		"version":    string(inst.Version) + ".0",
-		"created_by": "RunOdoo",
-		"timestamp":  time.Now().UTC().Format(time.RFC3339),
-	}, "", "  ")
+	manifestPayload := map[string]any{
+		"odoo_dump":   "1",
+		"db_name":     dbName,
+		"version":     string(inst.Version) + ".0",
+		"created_by":  "RunOdoo",
+		"timestamp":   time.Now().UTC().Format(time.RFC3339),
+		"backup_mode": backupMode,
+		"has_addons":  len(attachedAddons) > 0,
+	}
+	if len(addonManifest) > 0 {
+		manifestPayload["addons"] = addonManifest
+	}
+	manifestBytes, _ := json.MarshalIndent(manifestPayload, "", "  ")
 	mw, _ := zw.Create("manifest.json")
 	_, _ = mw.Write(manifestBytes)
 
@@ -922,6 +988,17 @@ func (m *Manager) createBackupWithStep(ctx context.Context, inst models.OdooInst
 		})
 	}
 
+	hasAddons := false
+	if fullBackup && len(attachedAddons) > 0 {
+		for _, repo := range attachedAddons {
+			folder := addonRepoFolderName(repo)
+			step(fmt.Sprintf("Archiving addon repo '%s' (including .git)...", folder))
+			if err := addAddonRepoToZip(zw, repo, "addons/"+folder); err == nil {
+				hasAddons = true
+			}
+		}
+	}
+
 	if err := zw.Close(); err != nil {
 		zf.Close()
 		_ = os.Remove(zipPath)
@@ -939,6 +1016,9 @@ func (m *Manager) createBackupWithStep(ctx context.Context, inst models.OdooInst
 		FilePath:     zipPath,
 		SizeBytes:    fi.Size(),
 		HasFilestore: hasFilestore,
+		HasAddons:    hasAddons,
+		AddonNames:   addonNames,
+		BackupMode:   backupMode,
 		Source:       source,
 		CreatedAt:    time.Now(),
 	}
@@ -980,10 +1060,16 @@ func (m *Manager) RestoreBackup(ctx context.Context, inst models.OdooInstance, a
 
 func (m *Manager) restoreBackupWithProgress(ctx context.Context, inst models.OdooInstance, archivePath, targetDBName string, opts RestoreOptions, onProgress func(restoreProgress)) error {
 	opts = opts.normalize()
-	if targetDBName == "" {
+	wantDB := opts.wantDB()
+	wantFilestore := opts.wantFilestore()
+	wantAddons := opts.wantAddons()
+	if !wantDB && !wantFilestore && !wantAddons {
+		return fmt.Errorf("select at least one component to restore (database, filestore, or addons)")
+	}
+	if wantDB && targetDBName == "" {
 		return fmt.Errorf("target database name is required")
 	}
-	if opts.Neutralize {
+	if wantDB && opts.Neutralize {
 		if err := m.db.EnsureOdooRunning(ctx, inst); err != nil {
 			return fmt.Errorf("cannot start restore with neutralization: %w", err)
 		}
@@ -1050,10 +1136,36 @@ func (m *Manager) restoreBackupWithProgress(ctx context.Context, inst models.Odo
 			return err
 		}
 		sqlSourcePath = filepath.Join(tmpDir, "dump.sql")
-		if _, err := os.Stat(sqlSourcePath); err != nil {
-			return fmt.Errorf("backup archive does not contain dump.sql")
+		if wantDB {
+			if _, err := os.Stat(sqlSourcePath); err != nil {
+				return fmt.Errorf("backup archive does not contain dump.sql")
+			}
 		}
 		srcFS = filepath.Join(tmpDir, "filestore")
+
+		// Selective restore without database: only filestore and/or addons
+		if !wantDB {
+			if wantFilestore && srcFS != "" {
+				if info, err := os.Stat(srcFS); err == nil && info.IsDir() {
+					if targetDBName == "" {
+						return fmt.Errorf("target database name is required to restore filestore")
+					}
+					setStep("Restoring filestore...")
+					dstFS := filepath.Join(m.cfg.InstancesDir(), inst.Name, "data", "filestore", targetDBName)
+					_ = os.RemoveAll(dstFS)
+					_ = os.MkdirAll(dstFS, 0o777)
+					_ = copyDir(srcFS, dstFS)
+				} else {
+					addLog("No filestore/ directory found in archive — skipping filestore restore.")
+				}
+			}
+			if wantAddons {
+				if _, err := m.restoreAddonsFromZip(ctx, inst, archivePath, opts.AddonConflictMode, setStep, addLog); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
 	case ".sql":
 		sqlSourcePath = archivePath
 	case ".dump", ".backup":
@@ -1856,14 +1968,21 @@ END$$;`, inst.DBUser, inst.DBUser)
 		"psql", "-U", pgUser, "-d", targetDBName, "-c", reassignSQL,
 	}, pgEnv)
 
-	// Restore filestore if included in backup (.zip)
-	if srcFS != "" {
+	// Restore filestore if included in backup (.zip) and selected
+	if wantFilestore && srcFS != "" {
 		if info, err := os.Stat(srcFS); err == nil && info.IsDir() {
 			setStep("Restoring filestore...")
 			dstFS := filepath.Join(m.cfg.InstancesDir(), inst.Name, "data", "filestore", targetDBName)
 			_ = os.RemoveAll(dstFS)
 			_ = os.MkdirAll(dstFS, 0o777)
 			_ = copyDir(srcFS, dstFS)
+		}
+	}
+
+	// Restore addons if included in backup (.zip) and selected
+	if wantAddons && ext == ".zip" {
+		if _, err := m.restoreAddonsFromZip(ctx, inst, archivePath, opts.AddonConflictMode, setStep, addLog); err != nil {
+			return fmt.Errorf("database restored, but addons restore failed: %w", err)
 		}
 	}
 

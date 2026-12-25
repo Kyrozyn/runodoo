@@ -1,6 +1,7 @@
 import type {
   AddonModule,
   AddonRepo,
+  BackupInspection,
   BackupJob,
   BackupRecord,
   BackupSchedule,
@@ -442,8 +443,34 @@ export const api = {
 
   // Backups
   listBackups: () => request<BackupRecord[]>('/api/backups'),
-  createBackup: (instanceId: string, dbName: string) =>
-    request<BackupJob>('/api/backups', { method: 'POST', body: JSON.stringify({ instanceId, dbName }) }),
+  createBackup: (instanceId: string, dbName: string, includeAddons = false) =>
+    request<BackupJob>('/api/backups', { method: 'POST', body: JSON.stringify({ instanceId, dbName, includeAddons }) }),
+  inspectBackup: (id: string) => request<BackupInspection>(`/api/backups/${encodeURIComponent(id)}/inspect`),
+  uploadInspectBackup: (file: File, onProgress?: (p: UploadProgress) => void) => {
+    const fd = new FormData()
+    fd.append('file', file)
+    return uploadFormDataWithProgress<BackupInspection>('/api/backups/upload-inspect', fd, onProgress)
+  },
+  discardInspectedUpload: (token: string) =>
+    request<{ ok: boolean }>(`/api/backups/upload-inspect/${encodeURIComponent(token)}`, { method: 'DELETE' }),
+  restoreUploadedBackup: (payload: {
+    token: string
+    instanceId: string
+    targetDbName: string
+    neutralize?: boolean
+    skipIndexes?: boolean
+    skipUniqueIndexes?: boolean
+    parallelJobs?: number
+    parallelSql?: boolean
+    restoreDb?: boolean
+    restoreFilestore?: boolean
+    restoreAddons?: boolean
+    addonConflictMode?: 'overwrite' | 'skip' | 'copy'
+  }) =>
+    request<BackupJob>('/api/backups/restore-uploaded', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   listBackupJobs: () => request<BackupJob[]>('/api/backup-jobs'),
   getBackupJob: (id: string) => request<BackupJob>(`/api/backup-jobs/${encodeURIComponent(id)}`),
   cancelBackupJob: (id: string) =>
@@ -536,7 +563,16 @@ export const api = {
     instanceId: string,
     targetDbName: string,
     neutralize = false,
-    options?: { skipIndexes?: boolean; skipUniqueIndexes?: boolean; parallelJobs?: number; parallelSql?: boolean }
+    options?: {
+      skipIndexes?: boolean
+      skipUniqueIndexes?: boolean
+      parallelJobs?: number
+      parallelSql?: boolean
+      restoreDb?: boolean
+      restoreFilestore?: boolean
+      restoreAddons?: boolean
+      addonConflictMode?: 'overwrite' | 'skip' | 'copy'
+    }
   ) =>
     request<BackupJob>(`/api/backups/${id}/restore`, {
       method: 'POST',
@@ -548,6 +584,10 @@ export const api = {
         skipUniqueIndexes: !!options?.skipUniqueIndexes,
         parallelJobs: options?.parallelJobs || 0,
         parallelSql: !!options?.parallelSql,
+        restoreDb: options?.restoreDb ?? true,
+        restoreFilestore: options?.restoreFilestore ?? true,
+        restoreAddons: options?.restoreAddons ?? false,
+        addonConflictMode: options?.addonConflictMode || 'overwrite',
       }),
     }),
   uploadRestoreBackup: (
@@ -575,7 +615,7 @@ export const api = {
   },
   deleteBackup: (id: string) => request<{ ok: boolean }>(`/api/backups/${id}`, { method: 'DELETE' }),
   listSchedules: () => request<BackupSchedule[]>('/api/backup-schedules'),
-  createSchedule: (payload: { instanceId: string; dbName: string; cronExpression: string; retentionCount: number }) =>
+  createSchedule: (payload: { instanceId: string; dbName: string; cronExpression: string; retentionCount: number; includeAddons?: boolean }) =>
     request<BackupSchedule>('/api/backup-schedules', { method: 'POST', body: JSON.stringify(payload) }),
   deleteSchedule: (id: string) => request<{ ok: boolean }>(`/api/backup-schedules/${id}`, { method: 'DELETE' }),
 

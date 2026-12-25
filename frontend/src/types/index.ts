@@ -197,6 +197,9 @@ export interface BackupRecord {
   fileName: string
   sizeBytes: number
   hasFilestore: boolean
+  hasAddons?: boolean
+  addonNames?: string[]
+  backupMode?: string
   source: string
   createdAt: string
 }
@@ -207,10 +210,43 @@ export interface BackupSchedule {
   dbName: string
   cronExpression: string
   retentionCount: number
+  includeAddons?: boolean
   enabled: boolean
   lastRunAt?: string
   lastStatus?: string
   createdAt: string
+}
+
+export interface BackupInspectionAddon {
+  name: string
+  sourceType?: string
+  gitUrl?: string
+  gitBranch?: string
+  fileCount: number
+  sizeBytes: number
+  hasGit: boolean
+  alreadyExist: boolean
+}
+
+export interface BackupInspection {
+  token?: string
+  backupId?: string
+  fileName: string
+  sizeBytes: number
+  dbName?: string
+  odooVersion?: string
+  backupMode: 'standard' | 'full' | 'addons_only' | 'filestore_only' | 'unknown'
+  hasDb: boolean
+  dbDumpSize: number
+  hasFilestore: boolean
+  filestoreFiles: number
+  filestoreSize: number
+  hasAddons: boolean
+  addons: BackupInspectionAddon[]
+  addonsFiles: number
+  addonsSize: number
+  createdAt?: string
+  createdBy?: string
 }
 
 export interface BackupJob {
@@ -234,6 +270,11 @@ export interface BackupJob {
   logs?: string[]
   scheduleId?: string
   neutralize?: boolean
+  includeAddons?: boolean
+  restoreDb?: boolean
+  restoreFilestore?: boolean
+  restoreAddons?: boolean
+  addonConflictMode?: string
   skipIndexes?: boolean
   skipUniqueIndexes?: boolean
   parallelJobs?: number

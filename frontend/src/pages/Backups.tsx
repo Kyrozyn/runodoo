@@ -1,9 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { Archive, Calendar, CheckCircle2, Clock, Download, Loader2, Plus, RotateCcw, Trash2, Upload, XCircle } from 'lucide-react'
 import { api, type UploadProgress } from '../api/client'
-import type { BackupJob, BackupRecord, BackupSchedule, DatabaseInfo, OdooInstance } from '../types'
+import type { BackupInspection, BackupJob, BackupRecord, BackupSchedule, DatabaseInfo, OdooInstance } from '../types'
 import { formatBytes, Modal } from '../components/UI'
 import { RestoreIndexOptions, RestoreParallelOptions, type IndexSkipState } from '../components/RestoreIndexOptions'
+import { RestoreAnalyzePanel, type RestoreSelectionState } from '../components/RestoreAnalyzePanel'
 import { formatEta } from './BackupJobDetail'
 
 const CRON_TEMPLATES = [
@@ -44,18 +45,38 @@ export function Backups({
   // Forms
   const [instId, setInstId] = useState('')
   const [dbName, setDbName] = useState('')
+  const [createIncludeAddons, setCreateIncludeAddons] = useState(false)
+  const [schedIncludeAddons, setSchedIncludeAddons] = useState(false)
   const [restoreInstId, setRestoreInstId] = useState('')
   const [restoreDbName, setRestoreDbName] = useState('')
   const [restoreNeutralize, setRestoreNeutralize] = useState(false)
   const [restoreIndexOpts, setRestoreIndexOpts] = useState<IndexSkipState>({ skipIndexes: false, skipUniqueIndexes: false })
   const [restoreParallelJobs, setRestoreParallelJobs] = useState(0)
   const [restoreParallelSql, setRestoreParallelSql] = useState(false)
+  const [restoreInspection, setRestoreInspection] = useState<BackupInspection | null>(null)
+  const [restoreInspecting, setRestoreInspecting] = useState(false)
+  const [restoreInspectErr, setRestoreInspectErr] = useState<string | null>(null)
+  const [restoreSelection, setRestoreSelection] = useState<RestoreSelectionState>({
+    restoreDb: true,
+    restoreFilestore: true,
+    restoreAddons: false,
+    addonConflictMode: 'overwrite',
+  })
   const [uploadFile, setUploadFile] = useState<File | null>(null)
   const [uploadProgress, setUploadProgress] = useState<UploadProgress | null>(null)
   const [uploadNeutralize, setUploadNeutralize] = useState(false)
   const [uploadIndexOpts, setUploadIndexOpts] = useState<IndexSkipState>({ skipIndexes: false, skipUniqueIndexes: false })
   const [uploadParallelJobs, setUploadParallelJobs] = useState(0)
   const [uploadParallelSql, setUploadParallelSql] = useState(false)
+  const [uploadInspection, setUploadInspection] = useState<BackupInspection | null>(null)
+  const [uploadInspecting, setUploadInspecting] = useState(false)
+  const [uploadInspectErr, setUploadInspectErr] = useState<string | null>(null)
+  const [uploadSelection, setUploadSelection] = useState<RestoreSelectionState>({
+    restoreDb: true,
+    restoreFilestore: true,
+    restoreAddons: false,
+    addonConflictMode: 'overwrite',
+  })
   const [cronExpr, setCronExpr] = useState('0 2 * * *')
   const [retention, setRetention] = useState(7)
 
@@ -138,10 +159,11 @@ export function Backups({
     e.preventDefault()
     setBusy(true)
     try {
-      await api.createBackup(instId, dbName.trim())
-      notify('Backup queued! Check Backup Jobs below for progress.')
+      await api.createBackup(instId, dbName.trim(), createIncludeAddons)
+      notify(createIncludeAddons ? 'Full backup (DB + Filestore + Addons) queued!' : 'Backup queued! Check Backup Jobs below for progress.')
       setShowCreate(false)
       setDbName('')
+      setCreateIncludeAddons(false)
       load()
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Failed queueing backup', 'error')
@@ -150,17 +172,78 @@ export function Backups({
     }
   }
 
-  const handleUploadRestore = async (e: React.FormEvent) => {
-    e.preventDefault()
+  const closeUploadModal = () => {
+    if (uploadInspection?.token) {
+      api.discardInspectedUpload(uploadInspection.token).catch(() => {})
+    }
+    setShowUpload(false)
+    setUploadFile(null)
+    setUploadInspection(null)
+    setUploadInspectErr(null)
+    setUploadInspecting(false)
+    setUploadNeutralize(false)
+    setUploadIndexOpts({ skipIndexes: false, skipUniqueIndexes: false })
+    setUploadParallelJobs(0)
+    setUploadParallelSql(false)
+  }
+
+  const handleAnalyzeUpload = async () => {
     if (!uploadFile) return
-    setBusy(true)
+    setUploadInspecting(true)
+    setUploadInspectErr(null)
     setUploadProgress({ loaded: 0, total: uploadFile.size, pct: 0, speedBps: 0, etaSeconds: 0 })
     try {
-      await api.uploadRestoreBackup(instId, dbName.trim(), uploadFile, (p) => setUploadProgress(p), uploadNeutralize, { ...uploadIndexOpts, parallelJobs: uploadParallelJobs, parallelSql: uploadParallelSql })
-      notify(`Restore queued for "${dbName.trim()}"! Check Backup Jobs below for progress.`)
+      if (uploadInspection?.token) {
+        api.discardInspectedUpload(uploadInspection.token).catch(() => {})
+      }
+      const info = await api.uploadInspectBackup(uploadFile, (p) => setUploadProgress(p))
+      setUploadInspection(info)
+      if (!dbName.trim() && info.dbName) setDbName(info.dbName)
+      setUploadSelection({
+        restoreDb: info.hasDb,
+        restoreFilestore: info.hasFilestore,
+        restoreAddons: info.hasAddons,
+        addonConflictMode: 'overwrite',
+      })
+    } catch (err) {
+      setUploadInspectErr(err instanceof Error ? err.message : 'Failed analyzing backup')
+    } finally {
+      setUploadInspecting(false)
+      setUploadProgress(null)
+    }
+  }
+
+  const handleUploadRestore = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!uploadInspection?.token) {
+      await handleAnalyzeUpload()
+      return
+    }
+    if (!uploadSelection.restoreDb && !uploadSelection.restoreFilestore && !uploadSelection.restoreAddons) {
+      notify('Pilih minimal 1 komponen untuk di-restore', 'error')
+      return
+    }
+    setBusy(true)
+    try {
+      await api.restoreUploadedBackup({
+        token: uploadInspection.token,
+        instanceId: instId,
+        targetDbName: dbName.trim(),
+        neutralize: uploadSelection.restoreDb ? uploadNeutralize : false,
+        ...uploadIndexOpts,
+        parallelJobs: uploadParallelJobs,
+        parallelSql: uploadParallelSql,
+        restoreDb: uploadSelection.restoreDb,
+        restoreFilestore: uploadSelection.restoreFilestore,
+        restoreAddons: uploadSelection.restoreAddons,
+        addonConflictMode: uploadSelection.addonConflictMode,
+      })
+      notify(`Restore queued! Check Backup Jobs below for progress.`)
       setShowUpload(false)
       setDbName('')
       setUploadFile(null)
+      setUploadInspection(null)
+      setUploadInspectErr(null)
       setUploadNeutralize(false)
       setUploadIndexOpts({ skipIndexes: false, skipUniqueIndexes: false })
       setUploadParallelJobs(0)
@@ -177,11 +260,31 @@ export function Backups({
   const handleRestoreExisting = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!restoreTarget || !restoreInstId) return
+    if (!restoreSelection.restoreDb && !restoreSelection.restoreFilestore && !restoreSelection.restoreAddons) {
+      notify('Pilih minimal 1 komponen untuk di-restore', 'error')
+      return
+    }
     setBusy(true)
     try {
-      await api.restoreBackup(restoreTarget.id, restoreInstId, restoreDbName.trim(), restoreNeutralize, { ...restoreIndexOpts, parallelJobs: restoreParallelJobs, parallelSql: restoreParallelSql })
-      notify(`Restore queued for "${restoreDbName.trim()}"! Check Backup Jobs below for progress.`)
+      await api.restoreBackup(
+        restoreTarget.id,
+        restoreInstId,
+        restoreDbName.trim(),
+        restoreSelection.restoreDb ? restoreNeutralize : false,
+        {
+          ...restoreIndexOpts,
+          parallelJobs: restoreParallelJobs,
+          parallelSql: restoreParallelSql,
+          restoreDb: restoreSelection.restoreDb,
+          restoreFilestore: restoreSelection.restoreFilestore,
+          restoreAddons: restoreSelection.restoreAddons,
+          addonConflictMode: restoreSelection.addonConflictMode,
+        }
+      )
+      notify(`Restore queued! Check Backup Jobs below for progress.`)
       setRestoreTarget(null)
+      setRestoreInspection(null)
+      setRestoreInspectErr(null)
       setRestoreNeutralize(false)
       setRestoreIndexOpts({ skipIndexes: false, skipUniqueIndexes: false })
       setRestoreParallelJobs(0)
@@ -202,10 +305,12 @@ export function Backups({
         dbName: dbName.trim(),
         cronExpression: cronExpr.trim(),
         retentionCount: retention,
+        includeAddons: schedIncludeAddons,
       })
       notify('Scheduled backup created!')
       setShowSched(false)
       setDbName('')
+      setSchedIncludeAddons(false)
       load()
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Failed creating schedule', 'error')
@@ -398,6 +503,11 @@ export function Backups({
                         +filestore
                       </span>
                     )}
+                    {b.hasAddons && (
+                      <span className="rounded bg-[#714B67]/15 px-1.5 py-0.5 text-[10px] font-sans font-medium text-[#714B67]">
+                        +addons{b.addonNames?.length ? ` (${b.addonNames.length})` : ''}
+                      </span>
+                    )}
                   </td>
                   <td className="px-5 py-3 text-xs text-slate-700">
                     {b.instanceName} / <span className="font-semibold">{b.dbName}</span>
@@ -412,7 +522,7 @@ export function Backups({
                       <Download className="h-3 w-3" /> Download
                     </a>
                     <button
-                      onClick={() => {
+                      onClick={async () => {
                         setRestoreTarget(b)
                         setRestoreInstId(instances.some((i) => i.id === b.instanceId) ? b.instanceId : instances[0]?.id || '')
                         setRestoreDbName(b.dbName)
@@ -420,6 +530,23 @@ export function Backups({
                         setRestoreIndexOpts({ skipIndexes: false, skipUniqueIndexes: false })
                         setRestoreParallelJobs(0)
                         setRestoreParallelSql(false)
+                        setRestoreInspection(null)
+                        setRestoreInspectErr(null)
+                        setRestoreInspecting(true)
+                        try {
+                          const info = await api.inspectBackup(b.id)
+                          setRestoreInspection(info)
+                          setRestoreSelection({
+                            restoreDb: info.hasDb,
+                            restoreFilestore: info.hasFilestore,
+                            restoreAddons: info.hasAddons,
+                            addonConflictMode: 'overwrite',
+                          })
+                        } catch (err) {
+                          setRestoreInspectErr(err instanceof Error ? err.message : 'Failed analyzing backup')
+                        } finally {
+                          setRestoreInspecting(false)
+                        }
                       }}
                       className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-xs font-medium text-indigo-700 hover:bg-indigo-100 cursor-pointer"
                     >
@@ -466,7 +593,7 @@ export function Backups({
                     {inst?.name || sc.instanceId} / <span className="font-semibold">{sc.dbName}</span>
                   </div>
                   <div className="text-xs text-slate-500">
-                    Cron: <code className="bg-slate-100 px-1 rounded">{sc.cronExpression}</code> &bull; Keep last {sc.retentionCount}
+                    Cron: <code className="bg-slate-100 px-1 rounded">{sc.cronExpression}</code> &bull; Keep last {sc.retentionCount} &bull; {sc.includeAddons ? 'Full (+Addons)' : 'Standard (DB + Filestore)'}
                     {sc.lastStatus && ` • Last run: ${sc.lastStatus}`}
                   </div>
                 </div>
@@ -490,7 +617,7 @@ export function Backups({
       </div>
 
       {/* Modals */}
-      <Modal open={showCreate} onClose={() => setShowCreate(false)} title="Create Backup (DB + Filestore)">
+      <Modal open={showCreate} onClose={() => setShowCreate(false)} title="Create Backup">
         <form onSubmit={handleCreateBackup} className="space-y-4">
           <select value={instId} onChange={(e) => setInstId(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm">
             {instances.map((i) => <option key={i.id} value={i.id}>{i.name}</option>)}
@@ -510,45 +637,110 @@ export function Backups({
               </option>
             ))}
           </select>
+          <div className="grid grid-cols-2 gap-2 text-xs">
+            <button
+              type="button"
+              onClick={() => setCreateIncludeAddons(false)}
+              className={`rounded-lg border p-2.5 text-left transition cursor-pointer ${
+                !createIncludeAddons ? 'border-[#714B67] bg-[#714B67]/5' : 'border-slate-200 hover:bg-slate-50'
+              }`}
+            >
+              <div className="font-semibold text-slate-900">Standard</div>
+              <div className="text-[11px] text-slate-500">DB + Filestore</div>
+            </button>
+            <button
+              type="button"
+              onClick={() => setCreateIncludeAddons(true)}
+              className={`rounded-lg border p-2.5 text-left transition cursor-pointer ${
+                createIncludeAddons ? 'border-[#714B67] bg-[#714B67]/5' : 'border-slate-200 hover:bg-slate-50'
+              }`}
+            >
+              <div className="font-semibold text-slate-900">Full Backup</div>
+              <div className="text-[11px] text-slate-500">DB + Filestore + Addons (.git)</div>
+            </button>
+          </div>
           <div className="flex justify-end gap-2">
             <button type="button" onClick={() => setShowCreate(false)} className="rounded-lg border border-slate-300 px-4 py-2 text-sm cursor-pointer">Cancel</button>
-            <button type="submit" disabled={busy || loadingDbs || !dbName} className="rounded-lg bg-[#714B67] px-4 py-2 text-sm font-semibold text-white disabled:opacity-60 cursor-pointer">{busy ? 'Queueing...' : 'Create Backup'}</button>
+            <button type="submit" disabled={busy || loadingDbs || !dbName} className="rounded-lg bg-[#714B67] px-4 py-2 text-sm font-semibold text-white disabled:opacity-60 cursor-pointer">{busy ? 'Queueing...' : createIncludeAddons ? 'Create Full Backup' : 'Create Backup'}</button>
           </div>
         </form>
       </Modal>
 
-      <Modal open={showUpload} onClose={() => { setShowUpload(false); setUploadNeutralize(false) }} title="Upload & Restore Database">
+      <Modal open={showUpload} onClose={closeUploadModal} title="Upload & Restore Backup">
         <form onSubmit={handleUploadRestore} className="space-y-4">
-          <select value={instId} onChange={(e) => setInstId(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm">
-            {instances.map((i) => <option key={i.id} value={i.id}>{i.name}</option>)}
-          </select>
-          <input type="text" required value={dbName} onChange={(e) => setDbName(e.target.value)} placeholder="Target Database Name (will be replaced)" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
           <div>
-            <input type="file" accept=".zip,.sql,.dump,.backup" required onChange={(e) => setUploadFile(e.target.files?.[0] || null)} className="w-full rounded-lg border border-slate-300 p-2 text-sm" />
-            <p className="mt-1 text-xs text-slate-500">Supported: <code>.sql</code> (psql), <code>.dump</code> / <code>.backup</code> (pg_restore), or <code>.zip</code> (Odoo backup + filestore).</p>
-          </div>
-          <label className="flex items-start gap-2.5 rounded-lg border border-amber-200 bg-amber-50/60 p-3 text-xs text-slate-700 cursor-pointer">
             <input
-              type="checkbox"
-              className="mt-0.5"
-              checked={uploadNeutralize}
-              onChange={(e) => setUploadNeutralize(e.target.checked)}
+              type="file"
+              accept=".zip,.sql,.dump,.backup"
+              required={!uploadInspection}
+              onChange={(e) => {
+                const f = e.target.files?.[0] || null
+                if (uploadInspection?.token) {
+                  api.discardInspectedUpload(uploadInspection.token).catch(() => {})
+                }
+                setUploadFile(f)
+                setUploadInspection(null)
+                setUploadInspectErr(null)
+              }}
+              className="w-full rounded-lg border border-slate-300 p-2 text-sm"
             />
-            <span>
-              <strong>Neutralize database (Dev / Staging)</strong> — menonaktifkan scheduled actions (cron), mail server, dan payment providers setelah restore (container Odoo harus sedang berjalan).
-            </span>
-          </label>
-          <RestoreParallelOptions fileName={uploadFile?.name} value={uploadParallelJobs} parallelSql={uploadParallelSql} disabled={busy} onChange={setUploadParallelJobs} onChangeParallelSql={setUploadParallelSql} />
-          <RestoreIndexOptions value={uploadIndexOpts} disabled={busy} onChange={setUploadIndexOpts} />
+            <p className="mt-1 text-xs text-slate-500">Supported: <code>.zip</code> (Standard atau Full + Addons), <code>.sql</code>, <code>.dump</code> / <code>.backup</code>. File akan dianalisa dulu sebelum di-restore.</p>
+          </div>
+
+          {(uploadInspecting || uploadInspectErr || uploadInspection) && (
+            <RestoreAnalyzePanel
+              loading={uploadInspecting}
+              error={uploadInspectErr}
+              inspection={uploadInspection}
+              selection={uploadSelection}
+              onChange={setUploadSelection}
+              disabled={busy}
+            />
+          )}
+
+          {uploadInspection && (
+            <>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">Target Instance</label>
+                <select value={instId} onChange={(e) => setInstId(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm">
+                  {instances.map((i) => <option key={i.id} value={i.id}>{i.name}</option>)}
+                </select>
+              </div>
+              {(uploadSelection.restoreDb || uploadSelection.restoreFilestore) && (
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">Target Database Name</label>
+                  <input type="text" required value={dbName} onChange={(e) => setDbName(e.target.value)} placeholder="Target Database Name (will be replaced)" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+                </div>
+              )}
+              {uploadSelection.restoreDb && (
+                <>
+                  <label className="flex items-start gap-2.5 rounded-lg border border-amber-200 bg-amber-50/60 p-3 text-xs text-slate-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      className="mt-0.5"
+                      checked={uploadNeutralize}
+                      onChange={(e) => setUploadNeutralize(e.target.checked)}
+                    />
+                    <span>
+                      <strong>Neutralize database (Dev / Staging)</strong> — menonaktifkan scheduled actions (cron), mail server, dan payment providers setelah restore (container Odoo harus sedang berjalan).
+                    </span>
+                  </label>
+                  <RestoreParallelOptions fileName={uploadFile?.name || uploadInspection.fileName} value={uploadParallelJobs} parallelSql={uploadParallelSql} disabled={busy} onChange={setUploadParallelJobs} onChangeParallelSql={setUploadParallelSql} />
+                  <RestoreIndexOptions value={uploadIndexOpts} disabled={busy} onChange={setUploadIndexOpts} />
+                </>
+              )}
+            </>
+          )}
+
           {uploadProgress && (
             <div className="space-y-1.5 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs">
               <div className="flex items-center justify-between font-medium text-slate-700">
-                <span>{uploadProgress.pct >= 100 ? 'Queueing restore job...' : 'Uploading file...'}</span>
+                <span>{uploadProgress.pct >= 100 ? 'Menganalisa isi arsip...' : 'Uploading file...'}</span>
                 <span className="font-mono">{uploadProgress.pct.toFixed(1)}%</span>
               </div>
               <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200">
                 <div
-                  className="h-full bg-brand transition-all duration-150"
+                  className="h-full bg-[#714B67] transition-all duration-150"
                   style={{ width: `${uploadProgress.pct}%` }}
                 />
               </div>
@@ -564,17 +756,34 @@ export function Backups({
             </div>
           )}
           <div className="flex justify-end gap-2">
-            <button type="button" onClick={() => { setShowUpload(false); setUploadNeutralize(false); setUploadIndexOpts({ skipIndexes: false, skipUniqueIndexes: false }); setUploadParallelJobs(0); setUploadParallelSql(false) }} className="rounded-lg border border-slate-300 px-4 py-2 text-sm cursor-pointer">Cancel</button>
-            <button type="submit" disabled={busy} className="rounded-lg bg-[#714B67] px-4 py-2 text-sm font-semibold text-white cursor-pointer">{busy ? 'Restoring...' : 'Restore Now'}</button>
+            <button type="button" onClick={closeUploadModal} className="rounded-lg border border-slate-300 px-4 py-2 text-sm cursor-pointer">Cancel</button>
+            {!uploadInspection ? (
+              <button type="submit" disabled={uploadInspecting || !uploadFile} className="rounded-lg bg-[#714B67] px-4 py-2 text-sm font-semibold text-white disabled:opacity-60 cursor-pointer">
+                {uploadInspecting ? 'Menganalisa...' : 'Upload & Analisa'}
+              </button>
+            ) : (
+              <button
+                type="submit"
+                disabled={busy || (!uploadSelection.restoreDb && !uploadSelection.restoreFilestore && !uploadSelection.restoreAddons)}
+                className="rounded-lg bg-[#714B67] px-4 py-2 text-sm font-semibold text-white disabled:opacity-60 cursor-pointer"
+              >
+                {busy ? 'Restoring...' : 'Restore Selected'}
+              </button>
+            )}
           </div>
         </form>
       </Modal>
 
-      <Modal open={!!restoreTarget} onClose={() => { setRestoreTarget(null); setRestoreNeutralize(false) }} title={`Restore ${restoreTarget?.fileName}`}>
+      <Modal open={!!restoreTarget} onClose={() => { setRestoreTarget(null); setRestoreNeutralize(false); setRestoreInspection(null); setRestoreInspectErr(null) }} title={`Restore ${restoreTarget?.fileName}`}>
         <form onSubmit={handleRestoreExisting} className="space-y-4">
-          <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg p-3">
-            <strong>Note:</strong> Only the database matching <strong>Target Database Name</strong> on the selected <strong>Target Instance</strong> will be dropped and recreated if it already exists. Using a new database name will create a fresh database without affecting existing ones.
-          </p>
+          <RestoreAnalyzePanel
+            loading={restoreInspecting}
+            error={restoreInspectErr}
+            inspection={restoreInspection}
+            selection={restoreSelection}
+            onChange={setRestoreSelection}
+            disabled={busy}
+          />
           <div>
             <label className="block text-xs font-medium text-slate-700 mb-1">Target Instance</label>
             <select
@@ -594,26 +803,38 @@ export function Backups({
               )}
             </select>
           </div>
-          <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">Target Database Name</label>
-            <input type="text" required value={restoreDbName} onChange={(e) => setRestoreDbName(e.target.value)} placeholder="Target database name" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
-          </div>
-          <label className="flex items-start gap-2.5 rounded-lg border border-amber-200 bg-amber-50/60 p-3 text-xs text-slate-700 cursor-pointer">
-            <input
-              type="checkbox"
-              className="mt-0.5"
-              checked={restoreNeutralize}
-              onChange={(e) => setRestoreNeutralize(e.target.checked)}
-            />
-            <span>
-              <strong>Neutralize database (Dev / Staging)</strong> — menonaktifkan scheduled actions (cron), mail server, dan payment providers setelah restore (container Odoo harus sedang berjalan).
-            </span>
-          </label>
-          <RestoreParallelOptions fileName={restoreTarget?.fileName} value={restoreParallelJobs} parallelSql={restoreParallelSql} disabled={busy} onChange={setRestoreParallelJobs} onChangeParallelSql={setRestoreParallelSql} />
-          <RestoreIndexOptions value={restoreIndexOpts} disabled={busy} onChange={setRestoreIndexOpts} />
+          {(restoreSelection.restoreDb || restoreSelection.restoreFilestore) && (
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Target Database Name</label>
+              <input type="text" required value={restoreDbName} onChange={(e) => setRestoreDbName(e.target.value)} placeholder="Target database name" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+            </div>
+          )}
+          {restoreSelection.restoreDb && (
+            <>
+              <label className="flex items-start gap-2.5 rounded-lg border border-amber-200 bg-amber-50/60 p-3 text-xs text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  className="mt-0.5"
+                  checked={restoreNeutralize}
+                  onChange={(e) => setRestoreNeutralize(e.target.checked)}
+                />
+                <span>
+                  <strong>Neutralize database (Dev / Staging)</strong> — menonaktifkan scheduled actions (cron), mail server, dan payment providers setelah restore (container Odoo harus sedang berjalan).
+                </span>
+              </label>
+              <RestoreParallelOptions fileName={restoreTarget?.fileName} value={restoreParallelJobs} parallelSql={restoreParallelSql} disabled={busy} onChange={setRestoreParallelJobs} onChangeParallelSql={setRestoreParallelSql} />
+              <RestoreIndexOptions value={restoreIndexOpts} disabled={busy} onChange={setRestoreIndexOpts} />
+            </>
+          )}
           <div className="flex justify-end gap-2">
-            <button type="button" onClick={() => { setRestoreTarget(null); setRestoreNeutralize(false); setRestoreIndexOpts({ skipIndexes: false, skipUniqueIndexes: false }); setRestoreParallelJobs(0); setRestoreParallelSql(false) }} className="rounded-lg border border-slate-300 px-4 py-2 text-sm cursor-pointer">Cancel</button>
-            <button type="submit" disabled={busy || !restoreInstId || !restoreDbName.trim()} className="rounded-lg bg-[#714B67] px-4 py-2 text-sm font-semibold text-white disabled:opacity-60 cursor-pointer">{busy ? 'Restoring...' : 'Confirm Restore'}</button>
+            <button type="button" onClick={() => { setRestoreTarget(null); setRestoreNeutralize(false); setRestoreInspection(null); setRestoreInspectErr(null); setRestoreIndexOpts({ skipIndexes: false, skipUniqueIndexes: false }); setRestoreParallelJobs(0); setRestoreParallelSql(false) }} className="rounded-lg border border-slate-300 px-4 py-2 text-sm cursor-pointer">Cancel</button>
+            <button
+              type="submit"
+              disabled={busy || restoreInspecting || !restoreInstId || ((restoreSelection.restoreDb || restoreSelection.restoreFilestore) && !restoreDbName.trim()) || (!restoreSelection.restoreDb && !restoreSelection.restoreFilestore && !restoreSelection.restoreAddons)}
+              className="rounded-lg bg-[#714B67] px-4 py-2 text-sm font-semibold text-white disabled:opacity-60 cursor-pointer"
+            >
+              {busy ? 'Restoring...' : 'Confirm Restore'}
+            </button>
           </div>
         </form>
       </Modal>
@@ -665,6 +886,17 @@ export function Backups({
               <input type="number" min={1} max={100} value={retention} onChange={(e) => setRetention(parseInt(e.target.value, 10) || 7)} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
             </div>
           </div>
+          <label className="flex items-start gap-2.5 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700 cursor-pointer">
+            <input
+              type="checkbox"
+              className="mt-0.5"
+              checked={schedIncludeAddons}
+              onChange={(e) => setSchedIncludeAddons(e.target.checked)}
+            />
+            <span>
+              <strong>Full Backup (+ Addons termasuk .git)</strong> — jika tidak dicentang, jadwal hanya backup Database + Filestore.
+            </span>
+          </label>
           <div className="flex justify-end gap-2">
             <button type="button" onClick={() => setShowSched(false)} className="rounded-lg border border-slate-300 px-4 py-2 text-sm cursor-pointer">Cancel</button>
             <button type="submit" className="rounded-lg bg-[#714B67] px-4 py-2 text-sm font-semibold text-white cursor-pointer">Save Schedule</button>
