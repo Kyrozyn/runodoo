@@ -6,9 +6,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"github.com/runodoo/runodoo/internal/models"
 	"golang.org/x/crypto/bcrypt"
@@ -42,7 +45,16 @@ func New(filePath, defaultPassword, sharedPGContainer string) (*Store, error) {
 
 	var ps persistedState
 	if err := json.Unmarshal(data, &ps); err != nil {
-		return nil, err
+		// State file is corrupt (e.g. NUL bytes after an unclean shutdown).
+		rec, src, rerr := recoverState(filePath)
+		if rerr != nil {
+			return nil, fmt.Errorf("state file %s is corrupt (%v) and no valid backup could be recovered: %w", filePath, err, rerr)
+		}
+		log.Printf("WARNING: state file %s is corrupt (%v); recovered from %s", filePath, err, src)
+		quarantine := fmt.Sprintf("%s.corrupt-%d", filePath, time.Now().Unix())
+		_ = os.Rename(filePath, quarantine)
+		ps = rec
+		defer func() { s.mu.Lock(); _ = s.saveLocked(); s.mu.Unlock() }()
 	}
 	s.state = models.State{
 		Settings: models.PanelSettings{
@@ -292,10 +304,70 @@ func (s *Store) saveLocked() error {
 	}
 
 	tmp := s.filePath + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, s.filePath)
+	if _, err := f.Write(raw); err != nil {
+		f.Close()
+		return err
+	}
+	// fsync so data hits disk before rename; prevents zero-filled files on power loss.
+	if err := f.Sync(); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+
+	// Keep the last known-good state as a backup.
+	if prev, rerr := os.ReadFile(s.filePath); rerr == nil && json.Valid(prev) {
+		_ = writeFileSync(s.filePath+".bak", prev)
+	}
+
+	if err := os.Rename(tmp, s.filePath); err != nil {
+		return err
+	}
+	if d, derr := os.Open(filepath.Dir(s.filePath)); derr == nil {
+		_ = d.Sync()
+		d.Close()
+	}
+	return nil
+}
+
+func writeFileSync(path string, data []byte) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
+}
+
+// recoverState tries the backup and temp files for a valid state.
+func recoverState(filePath string) (persistedState, string, error) {
+	var lastErr error = errors.New("no backup files found")
+	for _, cand := range []string{filePath + ".bak", filePath + ".tmp"} {
+		data, err := os.ReadFile(cand)
+		if err != nil {
+			continue
+		}
+		var ps persistedState
+		if err := json.Unmarshal(data, &ps); err != nil {
+			lastErr = err
+			continue
+		}
+		return ps, cand, nil
+	}
+	return persistedState{}, "", lastErr
 }
 
 // UnmarshalJSON for loading persistedState cleanly on startup.
