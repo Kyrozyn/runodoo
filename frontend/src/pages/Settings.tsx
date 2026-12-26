@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { Copy, ExternalLink, Globe, Info, KeyRound, Loader2, Lock, Network, Play, RefreshCw, ShieldAlert, ShieldCheck, Square, Terminal } from 'lucide-react'
 import { api, clearToken, setToken } from '../api/client'
+import ScanImportCard from '../components/ScanImportCard'
 import { useAutoRefresh } from '../hooks/useAutoRefresh'
 import type { MDNSStatus, PanelSettings } from '../types'
 import { copyToClipboard } from '../utils/clipboard'
@@ -1079,6 +1080,11 @@ export function Settings({ notify }: { notify: (msg: string, type?: 'success' | 
               </div>
             </div>
           </div>
+        </div>
+      )}
+      {tab === 'about' && (
+        <div className="mt-6">
+          <ScanImportCard />
         </div>
       )}
     </div>

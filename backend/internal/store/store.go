@@ -22,6 +22,7 @@ type Store struct {
 	mu       sync.RWMutex
 	filePath string
 	state    models.State
+	fresh    bool
 }
 
 // New initializes the store from disk or creates a fresh default state.
@@ -40,6 +41,7 @@ func New(filePath, defaultPassword, sharedPGContainer string) (*Store, error) {
 		if err := s.initDefault(defaultPassword, sharedPGContainer); err != nil {
 			return nil, err
 		}
+		s.fresh = true
 		return s, nil
 	}
 
@@ -47,11 +49,20 @@ func New(filePath, defaultPassword, sharedPGContainer string) (*Store, error) {
 	if err := json.Unmarshal(data, &ps); err != nil {
 		// State file is corrupt (e.g. NUL bytes after an unclean shutdown).
 		rec, src, rerr := recoverState(filePath)
+		quarantine := fmt.Sprintf("%s.corrupt-%d", filePath, time.Now().Unix())
 		if rerr != nil {
-			return nil, fmt.Errorf("state file %s is corrupt (%v) and no valid backup could be recovered: %w", filePath, err, rerr)
+			// No usable backup: keep the broken file aside and start from a default
+			// state so the panel can boot. Callers can rebuild instances from Docker
+			// via the recovery scanner (see Store.IsFresh).
+			log.Printf("WARNING: state file %s is corrupt (%v) and no valid backup exists; moved to %s and starting with a fresh state (default password!). Existing containers will be re-imported by auto-scan.", filePath, err, quarantine)
+			_ = os.Rename(filePath, quarantine)
+			if err := s.initDefault(defaultPassword, sharedPGContainer); err != nil {
+				return nil, err
+			}
+			s.fresh = true
+			return s, nil
 		}
 		log.Printf("WARNING: state file %s is corrupt (%v); recovered from %s", filePath, err, src)
-		quarantine := fmt.Sprintf("%s.corrupt-%d", filePath, time.Now().Unix())
 		_ = os.Rename(filePath, quarantine)
 		ps = rec
 		defer func() { s.mu.Lock(); _ = s.saveLocked(); s.mu.Unlock() }()
@@ -176,6 +187,10 @@ func (s *Store) initDefault(defaultPassword, sharedPGContainer string) error {
 
 	return s.saveLocked()
 }
+
+// IsFresh reports whether the store started from a brand-new default state
+// (no state file, or an unrecoverable corrupt one).
+func (s *Store) IsFresh() bool { return s.fresh }
 
 // Get returns a deep copy of the current state for safe reading, always with non-nil slices.
 func (s *Store) Get() models.State {

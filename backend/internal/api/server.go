@@ -29,12 +29,14 @@ import (
 	"github.com/runodoo/runodoo/internal/odoo"
 	"github.com/runodoo/runodoo/internal/pgadmin"
 	"github.com/runodoo/runodoo/internal/proxy"
+	"github.com/runodoo/runodoo/internal/recovery"
 	"github.com/runodoo/runodoo/internal/store"
 	"github.com/runodoo/runodoo/internal/system"
 	qrcode "github.com/skip2/go-qrcode"
 )
 
 type Server struct {
+	recovery    *recovery.Scanner
 	cfg         *config.Config
 	store       *store.Store
 	auth        *auth.Manager
@@ -112,6 +114,7 @@ func (s *Server) Routes() http.Handler {
 	protected.HandleFunc("GET /api/mdns/logs", s.handleMDNSLogs)
 
 	// Odoo Instances
+	protected.HandleFunc("POST /api/system/scan-import", s.handleScanImport)
 	protected.HandleFunc("GET /api/instances", s.handleListInstances)
 	protected.HandleFunc("POST /api/instances", s.handleCreateInstance)
 	protected.HandleFunc("POST /api/instances/{id}/redeploy", s.handleRedeployInstance)
@@ -2598,4 +2601,24 @@ func writeJSON(w http.ResponseWriter, status int, data any) {
 
 func writeErr(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, map[string]string{"error": msg})
+}
+
+// SetRecovery wires the resource scanner used by "Scan & Import".
+func (s *Server) SetRecovery(r *recovery.Scanner) { s.recovery = r }
+
+// handleScanImport scans Docker/host resources created by RunOdoo and imports
+// any that are missing from the panel state.
+func (s *Server) handleScanImport(w http.ResponseWriter, r *http.Request) {
+	if s.recovery == nil {
+		writeErr(w, http.StatusServiceUnavailable, "scanner not available")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
+	defer cancel()
+	res, err := s.recovery.Scan(ctx)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
 }

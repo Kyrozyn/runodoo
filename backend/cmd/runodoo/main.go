@@ -22,6 +22,7 @@ import (
 	"github.com/runodoo/runodoo/internal/odoo"
 	"github.com/runodoo/runodoo/internal/pgadmin"
 	"github.com/runodoo/runodoo/internal/proxy"
+	"github.com/runodoo/runodoo/internal/recovery"
 	"github.com/runodoo/runodoo/internal/store"
 )
 
@@ -100,6 +101,22 @@ func main() {
 	monMgr.StartLogShipper()
 	defer monMgr.StopLogShipper()
 
+	recoveryScanner := recovery.NewScanner(cfg, st, dc)
+	if st.IsFresh() {
+		// State was missing/unrecoverable: rebuild it from existing Docker resources
+		// BEFORE nginx sync, which would otherwise wipe the existing proxy configs.
+		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		if res, err := recoveryScanner.Scan(ctx); err != nil {
+			log.Printf("auto-scan: %v", err)
+		} else {
+			log.Printf("auto-scan: imported %d instance(s) %v, %d warning(s)", len(res.Imported), res.Imported, len(res.Warnings))
+			for _, w := range res.Warnings {
+				log.Printf("auto-scan warning: %s", w)
+			}
+		}
+		cancel()
+	}
+
 	// Best-effort network & nginx sync on startup
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -113,6 +130,7 @@ func main() {
 	}()
 
 	srv := api.NewServer(cfg, st, authMgr, dc, odooMgr, dbMgr, addonMgr, proxyMgr, backupMgr, monMgr, pgadminMgr)
+	srv.SetRecovery(recoveryScanner)
 	httpServer := &http.Server{
 		Addr:              ":" + cfg.Port,
 		Handler:           srv.Routes(),

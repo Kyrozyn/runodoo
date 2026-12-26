@@ -219,6 +219,14 @@ export interface PythonEnvInfo {
   packages: PythonPackageInfo[]
 }
 
+export interface ScanImportResult {
+  imported: string[]
+  skipped: string[]
+  warnings: string[]
+  addonRepos: string[]
+  sharedPostgres: boolean
+}
+
 export const api = {
   // Auth
   login: (password: string, totpCode?: string) =>
@@ -263,6 +271,7 @@ export const api = {
       body: JSON.stringify({ port }),
     }),
   enablePanelSsl: () => request<{ ok: boolean; domain: string; logs: string }>('/api/settings/enable-ssl', { method: 'POST' }),
+  scanImport: () => request<ScanImportResult>('/api/system/scan-import', { method: 'POST' }),
   syncProxy: () => request<{ ok: boolean }>('/api/proxy/sync', { method: 'POST' }),
   mdnsStatus: () => request<MDNSStatus>('/api/mdns/status'),
   mdnsAction: (action: 'start' | 'stop' | 'restart' | 'sync') =>
