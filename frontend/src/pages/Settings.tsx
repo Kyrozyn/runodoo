@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { Copy, ExternalLink, Globe, Info, KeyRound, Loader2, Lock, Network, Play, RefreshCw, ShieldAlert, ShieldCheck, Square, Terminal } from 'lucide-react'
+import { Copy, ExternalLink, Globe, Info, KeyRound, Loader2, Lock, Network, Play, RefreshCw, ScanSearch, ShieldAlert, ShieldCheck, Square, Terminal } from 'lucide-react'
 import { api, clearToken, setToken } from '../api/client'
 import ScanImportCard from '../components/ScanImportCard'
 import { useAutoRefresh } from '../hooks/useAutoRefresh'
@@ -15,7 +15,7 @@ function computePanelDomain(root: string, sub: string): string {
 }
 
 export function Settings({ notify }: { notify: (msg: string, type?: 'success' | 'error') => void }) {
-  const [tab, setTab] = useState<'domain' | 'security' | 'about'>('domain')
+  const [tab, setTab] = useState<'domain' | 'security' | 'recovery' | 'about'>('domain')
   const [settings, setSettings] = useState<PanelSettings | null>(null)
   const [rootDomain, setRootDomain] = useState('')
   const [panelSubdomain, setPanelSubdomain] = useState('panel')
@@ -361,6 +361,18 @@ export function Settings({ notify }: { notify: (msg: string, type?: 'success' | 
         >
           <ShieldCheck className="h-4 w-4" />
           Security &amp; 2FA
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab('recovery')}
+          className={`inline-flex items-center gap-1.5 border-b-2 px-4 py-2.5 text-sm font-medium transition cursor-pointer ${
+            tab === 'recovery'
+              ? 'border-[#714B67] text-[#714B67]'
+              : 'border-transparent text-slate-500 hover:text-slate-800'
+          }`}
+        >
+          <ScanSearch className="h-4 w-4" />
+          Recovery
         </button>
         <button
           type="button"
@@ -1082,11 +1094,7 @@ export function Settings({ notify }: { notify: (msg: string, type?: 'success' | 
           </div>
         </div>
       )}
-      {tab === 'about' && (
-        <div className="mt-6">
-          <ScanImportCard />
-        </div>
-      )}
+      {tab === 'recovery' && <ScanImportCard />}
     </div>
   )
 }
