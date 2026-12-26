@@ -67,7 +67,7 @@ docker compose up -d --build
 
 ## Key Features
 
-- **State Recovery & Scan/Import**: state panel ditulis dengan `fsync` + backup `state.json.bak`; jika state hilang/korup, instance, PostgreSQL shared, repo addons & domain dibangun ulang otomatis dari container Docker yang sudah ada. Tersedia juga tombol *Settings → About → Scan & Import* (instance yang sudah terdaftar tidak diubah).
+- **State Recovery & Scan/Import**: panel state is written with `fsync` and a `state.json.bak` backup. If the state is missing or corrupt, instances, shared PostgreSQL, addon repos and domains are rebuilt automatically from the existing Docker containers. A manual *Settings → About → Scan & Import* button is also available (already-registered instances are never modified).
 - **Multi-Version Odoo Community (17, 18, 19, 20)**
   - Deploy multiple isolated Odoo instances side-by-side (`odoo:17.0`, `odoo:18.0`, `odoo:19.0`, `odoo:20.0`, or any custom Docker image).
   - Automatic resource tuning (`workers`, `limit_memory_soft`, `limit_memory_hard`, `limit_time_cpu/real`) based on host CPU & RAM.
